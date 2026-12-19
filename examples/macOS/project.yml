@@ -1,0 +1,23 @@
+name: DeskNotes
+options:
+  deploymentTarget:
+    macOS: "14.0"
+targets:
+  DeskNotes:
+    type: application
+    platform: macOS
+    sources: [DeskNotes]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.alternatexcode.examples.desknotes
+        GENERATE_INFOPLIST_FILE: YES
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+schemes:
+  DeskNotes:
+    build:
+      targets:
+        DeskNotes: all
+    run:
+      config: Debug
