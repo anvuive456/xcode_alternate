@@ -71,6 +71,22 @@ final class AlternatePreviewAppDelegate: UIResponder, UIApplicationDelegate {
         let controller = Unmanaged<UIViewController>.fromOpaque(pointer).takeRetainedValue()
         window?.rootViewController = controller
         report("loaded \(name)")
+        reportMemory()
+    }
+
+    /// Memory in use, for the IDE to restart the app when old builds pile up:
+    /// Swift libraries cannot be unloaded once loaded.
+    private func reportMemory() {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return }
+        try? String(info.phys_footprint).write(
+            to: folder.appendingPathComponent("memory"), atomically: true, encoding: .utf8)
     }
 
     private func report(_ status: String) {

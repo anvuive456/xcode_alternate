@@ -118,6 +118,8 @@ fn layout_argument(layout: Layout) -> String {
 
 const HOST_SOURCE: &str = include_str!("../../swift/helpers/ios_preview_host.swift");
 const HOST_DEPLOYMENT: &str = "17.0";
+/// Memory use of the preview app above which it is restarted.
+const MEMORY_LIMIT: u64 = 350 * 1024 * 1024;
 
 fn host_hash() -> String {
     use std::hash::{DefaultHasher, Hash, Hasher};
@@ -332,6 +334,21 @@ pub fn present(
                 .output();
             relaunch = true;
         }
+    }
+
+    // Swift libraries stay loaded after dlclose, so each swap keeps its
+    // build in memory (about 0.4 MB). Past the limit, restart the app; the
+    // new process loads only the latest build.
+    let memory = fs::read_to_string(folder.join("memory"))
+        .ok()
+        .and_then(|text| text.trim().parse::<u64>().ok());
+    if !relaunch && memory.is_some_and(|bytes| bytes > MEMORY_LIMIT) {
+        let _ = Command::new("xcrun")
+            .args(["simctl", "terminate", udid, IOS_BUNDLE_ID])
+            .output();
+        let _ = fs::remove_file(folder.join("memory"));
+        output.push_str("Restarted the preview app to free memory held by earlier builds.\n");
+        relaunch = true;
     }
 
     let state = (settings.dark, settings.content_size);
