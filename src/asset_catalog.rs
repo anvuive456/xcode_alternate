@@ -341,7 +341,9 @@ pub fn move_into(asset: &Path, folder: &Path) -> Result<PathBuf> {
 
 /// Creates image sets from image files, grouping `name@2x.png` with `name.png`.
 pub fn import_images(parent: &Path, files: &[PathBuf]) -> Result<Vec<PathBuf>> {
-    let mut groups: Vec<(String, Vec<(Option<&'static str>, &PathBuf)>)> = Vec::new();
+    /// A set name and its files with their `@Nx` scale, if any.
+    type Group<'a> = (String, Vec<(Option<&'static str>, &'a PathBuf)>);
+    let mut groups: Vec<Group> = Vec::new();
     for file in files {
         if !is_image_file(file) {
             continue;

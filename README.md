@@ -160,6 +160,8 @@ Kết quả nằm trong `dist/`: `Alternate Xcode.app`, `Alternate-Xcode-<versio
 
 Khi có identity và thông tin notarize, script ký DMG, gửi notarize, chờ kết quả rồi staple. Entitlement `disable-library-validation` cần cho chế độ preview "My Mac (in IDE process)", vì chế độ này nạp dylib do `swiftc` build trên máy người dùng.
 
+**CI.** Workflow `.github/workflows/ci.yml` chạy trên mọi pull request và khi push vào `main`, trên runner macOS có Xcode. Các bước gồm `cargo clippy --all-targets -- -D warnings`, `cargo test` và kiểm tra cú pháp script đóng gói. Format chưa bị bắt buộc, vì code cũ chưa chạy `cargo fmt`.
+
 **GitHub Actions.** Workflow `.github/workflows/release-macos.yml` chạy khi push tag `v*` hoặc khi bấm chạy tay (workflow_dispatch). Workflow build bản universal, upload DMG làm artifact, và với tag thì tạo GitHub Release kèm DMG. Để ký và notarize trên CI, thêm các secret: `MACOS_CERTIFICATE` (file `.p12` mã hoá base64), `MACOS_CERTIFICATE_PASSWORD`, `MACOS_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID` và `APPLE_APP_PASSWORD`. Thiếu các secret này thì bản build được ký ad hoc.
 
 ```sh

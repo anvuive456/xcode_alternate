@@ -1720,7 +1720,7 @@ fn row_preview(asset: &Asset) -> RowPreview {
             // Prefer the largest Any-appearance image for a sharp thumbnail.
             .filter(|slot| slot.appearance.is_none())
             .filter_map(|slot| slot.filename.map(|file| asset.path.join(file)))
-            .last()
+            .next_back()
             .map(RowPreview::Image)
             .unwrap_or(RowPreview::None),
         Kind::Color => match catalog::color_at(&contents, 0) {
