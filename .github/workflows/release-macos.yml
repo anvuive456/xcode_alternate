@@ -22,7 +22,7 @@ jobs:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # the build number counts commits
 
@@ -55,7 +55,7 @@ jobs:
           if [ -z "$MACOS_CERTIFICATE" ]; then unset MACOS_SIGNING_IDENTITY; fi
           scripts/package-macos.sh --arch universal
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Alternate-Xcode-macOS
           path: |
