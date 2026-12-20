@@ -77,6 +77,10 @@ pub struct Artifact {
     /// Helper executable inside a bundle with the target's resources (isolated
     /// macOS), or the `.app` bundle for iOS Simulator.
     pub app: Option<PathBuf>,
+    /// Compiled resources for the iOS preview app (asset catalogs and files).
+    pub resources: Option<PathBuf>,
+    /// Libraries the preview links against, placed next to it.
+    pub support: Vec<PathBuf>,
     _directory: TempDir,
 }
 
@@ -342,7 +346,46 @@ pub fn build(request: &Request) -> Build {
             target.directory.display()
         ));
     }
-    let mut artifact = compile(request, &target, &others, &mut output);
+    // Precompile the other files once; each edit then compiles one file.
+    let module = (target.package.is_none() && !others.is_empty())
+        .then(|| target_module(request, &target, &others, &mut output))
+        .flatten();
+    if let Some(module) = &module {
+        let mut attempt = String::new();
+        let artifact = compile(request, &target, &[], Some(module), &mut attempt);
+        if artifact.is_ok() {
+            output.push_str(&attempt);
+            return Build {
+                artifact,
+                output,
+                target,
+            };
+        }
+        // Retry in one compilation; keep whichever diagnostics are clearer.
+        let mut full = String::new();
+        let artifact = compile(request, &target, &others, None, &mut full);
+        if artifact.is_ok() {
+            output.push_str(&attempt);
+            output.push_str("\nBuilt without the precompiled target module instead.\n");
+            output.push_str(&full);
+            if let Ok(mut skip) = NO_MODULE.lock() {
+                skip.insert(target.directory.clone());
+            }
+        } else {
+            output.push_str(&full);
+        }
+        if let Err(error) = &artifact
+            && !output.contains(&error.to_string())
+        {
+            output.push_str(&format!("{error}\n"));
+        }
+        return Build {
+            artifact,
+            output,
+            target,
+        };
+    }
+    let mut artifact = compile(request, &target, &others, None, &mut output);
     // A target may contain files that only build for another platform. When
     // every error is outside the previewed file, fall back to the file alone.
     if artifact.is_err()
@@ -354,7 +397,7 @@ pub fn build(request: &Request) -> Build {
         output.push_str(
             "\nOther files in the target failed to build here. Retrying with this file only.\n",
         );
-        artifact = compile(request, &target, &[], &mut output);
+        artifact = compile(request, &target, &[], None, &mut output);
     }
     if let Err(error) = &artifact
         && !output.contains(&error.to_string())
@@ -416,6 +459,7 @@ fn compile(
     request: &Request,
     target: &Target,
     others: &[(PathBuf, String)],
+    module_dependency: Option<&TargetModule>,
     output: &mut String,
 ) -> io::Result<Artifact> {
     let dir = tempfile::tempdir()?;
@@ -429,14 +473,17 @@ fn compile(
     );
     let ios = request.destination.is_simulator();
     let mut inputs = vec![root.join("PreviewInput.swift"), root.join("PreviewHost.swift")];
-    fs::write(
-        &inputs[0],
-        preview_input(&request.source, &request.file, request.index)?,
-    )?;
+    let mut input = preview_input(&request.source, &request.file, request.index)?;
+    if let Some(dependency) = module_dependency {
+        // Other target files come from the precompiled module, internal
+        // declarations included. Types in this file shadow stale copies.
+        input.insert_str(0, &format!("@testable import {}\n", dependency.name));
+    }
+    fs::write(&inputs[0], input)?;
     fs::write(
         &inputs[1],
         if ios {
-            include_str!("../swift/preview/ios_host.swift")
+            include_str!("../swift/preview/ios_entry.swift")
         } else {
             include_str!("../swift/preview/host.swift")
         },
@@ -454,6 +501,25 @@ fn compile(
         inputs.push(input);
     }
     let mut extra: Vec<OsString> = Vec::new();
+    let mut support = Vec::new();
+    if let Some(dependency) = module_dependency {
+        let library = format!("lib{}.dylib", dependency.name);
+        fs::copy(dependency.dir.join(&library), root.join(&library))?;
+        support.push(root.join(&library));
+        for flag in [
+            "-I".into(),
+            dependency.dir.clone().into_os_string(),
+            "-L".into(),
+            dependency.dir.clone().into_os_string(),
+            format!("-l{}", dependency.name).into(),
+            "-Xlinker".into(),
+            "-rpath".into(),
+            "-Xlinker".into(),
+            "@loader_path".into(),
+        ] {
+            extra.push(flag);
+        }
+    }
     if let Some(package) = &target.package {
         if ios {
             return Err(io::Error::other(
@@ -466,36 +532,36 @@ fn compile(
     }
 
     if ios {
-        let app = root.join("AlternatePreview.app");
-        fs::create_dir(&app)?;
-        let executable = app.join("AlternatePreview");
+        // A library for the persistent preview app; see simulator::present.
+        let library = root.join("preview.dylib");
         let deployment = deployment_at_least(target.deployment.as_deref(), "17.0");
         let triple = format!("{}-apple-ios{deployment}-simulator", std::env::consts::ARCH);
         run(
             Command::new("xcrun")
-                .args(["--sdk", "iphonesimulator", "swiftc", "-parse-as-library"])
+                .args(["--sdk", "iphonesimulator", "swiftc", "-parse-as-library", "-emit-library"])
                 .args(["-target", &triple, "-module-name", &module])
                 .args(&target.swift_flags)
+                .args(&extra)
                 .args(&inputs)
                 .arg("-o")
-                .arg(&executable),
+                .arg(&library),
             root,
             output,
             COMPILE_TIMEOUT,
         )?;
-        fs::write(app.join("Info.plist"), ios_info_plist(&deployment))?;
-        bundle_resources(&target.resources, &app, Some(&deployment), root, output);
-        run(
-            Command::new("codesign")
-                .args(["--force", "--sign", "-", "--timestamp=none"])
-                .arg(&app),
-            root,
-            output,
-            COMPILE_TIMEOUT,
-        )?;
+        let resources = if target.resources.is_empty() {
+            None
+        } else {
+            let folder = root.join("Resources");
+            fs::create_dir_all(&folder)?;
+            bundle_resources(&target.resources, &folder, Some(&deployment), root, output);
+            Some(folder)
+        };
         return Ok(Artifact {
-            library: executable,
-            app: Some(app),
+            library,
+            app: None,
+            resources,
+            support,
             _directory: dir,
         });
     }
@@ -527,8 +593,130 @@ fn compile(
     Ok(Artifact {
         library,
         app,
+        resources: None,
+        support,
         _directory: dir,
     })
+}
+
+/// Other files of a target, compiled once into a module the preview imports.
+pub struct TargetModule {
+    pub name: String,
+    pub dir: PathBuf,
+}
+
+/// Targets whose previews did not build against their module this session.
+static NO_MODULE: Mutex<std::collections::BTreeSet<PathBuf>> =
+    Mutex::new(std::collections::BTreeSet::new());
+/// Module variants that failed to build, by name, so they are not retried.
+static FAILED_MODULES: Mutex<std::collections::BTreeSet<String>> =
+    Mutex::new(std::collections::BTreeSet::new());
+static MODULE_LOCK: Mutex<()> = Mutex::new(());
+
+/// The precompiled module of the target's other files, building it when its
+/// sources changed. When those files use types of the previewed file, the
+/// module includes the previewed file as saved on disk. `None` when no module
+/// builds; the caller then compiles everything together.
+fn target_module(
+    request: &Request,
+    target: &Target,
+    others: &[(PathBuf, String)],
+    output: &mut String,
+) -> Option<TargetModule> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    if NO_MODULE.lock().ok()?.contains(&target.directory) {
+        return None;
+    }
+    let ios = request.destination.is_simulator();
+    let triple = ios.then(|| {
+        let deployment = deployment_at_least(target.deployment.as_deref(), "17.0");
+        format!("{}-apple-ios{deployment}-simulator", std::env::consts::ARCH)
+    });
+    let saved = fs::read_to_string(&request.file).ok();
+    let mut variants = vec![others.to_vec()];
+    if let Some(saved) = saved {
+        let mut with_file = others.to_vec();
+        with_file.push((request.file.clone(), saved));
+        variants.push(with_file);
+    }
+    let home = std::env::var_os("HOME")?;
+    let cache = PathBuf::from(home).join("Library/Caches/Alternate Xcode/modules");
+    let _guard = MODULE_LOCK.lock();
+    for files in variants {
+        let mut hasher = DefaultHasher::new();
+        (&triple, &target.swift_flags, include_str!("../swift/preview/host.swift")).hash(&mut hasher);
+        for (path, text) in &files {
+            (path, strip_entry_points(text)).hash(&mut hasher);
+        }
+        let name = format!("AlternateTarget{:016x}", hasher.finish());
+        let dir = cache.join(&name);
+        if dir.join(format!("lib{name}.dylib")).is_file() {
+            output.push_str(&format!(
+                "Using the precompiled module of {} other file{}.\n",
+                others.len(),
+                if others.len() == 1 { "" } else { "s" }
+            ));
+            return Some(TargetModule { name, dir });
+        }
+        if FAILED_MODULES.lock().ok()?.contains(&name) {
+            continue;
+        }
+        let work = tempfile::tempdir().ok()?;
+        let mut inputs = Vec::new();
+        for (number, (path, text)) in files.iter().enumerate() {
+            let input = work.path().join(format!("Target{number}.swift"));
+            fs::write(
+                &input,
+                format!("#sourceLocation(file: \"{}\", line: 1)\n{}", escape(path), strip_entry_points(text)),
+            )
+            .ok()?;
+            inputs.push(input);
+        }
+        let mut command = Command::new("xcrun");
+        if let Some(triple) = &triple {
+            command.args(["--sdk", "iphonesimulator", "swiftc", "-target", triple]);
+        } else {
+            command.arg("swiftc");
+        }
+        command
+            .args(["-parse-as-library", "-emit-library", "-emit-module", "-enable-testing"])
+            .args(["-module-name", &name, "-emit-module-path"])
+            .arg(work.path().join(format!("{name}.swiftmodule")))
+            .args(&target.swift_flags)
+            .args(&inputs)
+            .arg("-o")
+            .arg(work.path().join(format!("lib{name}.dylib")))
+            .args(["-Xlinker", "-install_name", "-Xlinker"])
+            .arg(format!("@rpath/lib{name}.dylib"));
+        let mut log = String::new();
+        let started = Instant::now();
+        if run(&mut command, work.path(), &mut log, Duration::from_secs(300)).is_err() {
+            if let Ok(mut failed) = FAILED_MODULES.lock() {
+                failed.insert(name);
+            }
+            continue;
+        }
+        output.push_str(&format!(
+            "Precompiled {} other file{} into a module in {:.1}s; later edits compile this file only.\n",
+            others.len(),
+            if others.len() == 1 { "" } else { "s" },
+            started.elapsed().as_secs_f64()
+        ));
+        fs::create_dir_all(&cache).ok()?;
+        let staged = work.path().join("module");
+        fs::create_dir(&staged).ok()?;
+        for entry in fs::read_dir(work.path()).ok()?.flatten() {
+            let file = entry.file_name();
+            let file = file.to_string_lossy();
+            if file.starts_with(&name) || file.starts_with(&format!("lib{name}")) {
+                fs::rename(entry.path(), staged.join(entry.file_name())).ok()?;
+            }
+        }
+        let _ = fs::remove_dir_all(&dir);
+        fs::rename(&staged, &dir).ok()?;
+        return Some(TargetModule { name, dir });
+    }
+    None
 }
 
 fn deployment_at_least(value: Option<&str>, minimum: &str) -> String {
@@ -543,9 +731,9 @@ fn deployment_at_least(value: Option<&str>, minimum: &str) -> String {
     }
 }
 
-const IOS_BUNDLE_ID: &str = "dev.alternatexcode.preview";
+pub(crate) const IOS_BUNDLE_ID: &str = "dev.alternatexcode.preview";
 
-fn ios_info_plist(deployment: &str) -> String {
+pub(crate) fn ios_info_plist(deployment: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -562,7 +750,6 @@ fn ios_info_plist(deployment: &str) -> String {
 <key>MinimumOSVersion</key><string>{deployment}</string>
 <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
 <key>UILaunchScreen</key><dict/>
-<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
 <key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
 </dict></plist>
@@ -1046,7 +1233,7 @@ struct Counter: View {
     }
 
     #[test]
-    fn builds_ios_simulator_app_for_example() {
+    fn builds_ios_simulator_library_for_example() {
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/iOS/PocketTasks/ContentView.swift");
         let source = fs::read_to_string(&file).unwrap();
         let built = build_for(
@@ -1055,11 +1242,17 @@ struct Counter: View {
             Destination::Simulator { udid: "unused".into(), name: "iPhone".into() },
         );
         let artifact = built.artifact.expect(&built.output);
-        let app = artifact.app.clone().unwrap();
-        assert!(app.join("AlternatePreview").is_file());
-        assert!(app.join("Info.plist").is_file());
-        assert!(app.join("_CodeSignature").is_dir(), "{}", built.output);
+        assert_eq!(artifact.library.file_name().unwrap(), "preview.dylib");
+        assert!(artifact.library.is_file());
+        // PocketTasksApp.swift is precompiled into a module for iOS Simulator.
+        assert_eq!(artifact.support.len(), 1, "{}", built.output);
         assert!(built.output.contains("-apple-ios17.0-simulator"), "{}", built.output);
+        let info = std::process::Command::new("xcrun")
+            .args(["vtool", "-show-build"])
+            .arg(&artifact.library)
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&info.stdout).contains("IOSSIMULATOR"), "{info:?}");
     }
 
     #[test]
@@ -1111,6 +1304,33 @@ let package = Package(
             Some(PathBuf::from("/b.swift"))
         );
         assert_eq!(locate_text("Missing", &files), None);
+    }
+
+    #[test]
+    fn edits_compile_against_the_precompiled_target_module() {
+        let dir = tempfile::tempdir().unwrap();
+        let group = dir.path().canonicalize().unwrap().join("App");
+        fs::create_dir(&group).unwrap();
+        // App.swift uses ContentView, so the module includes the saved file.
+        fs::write(group.join("App.swift"), "import SwiftUI\n@main struct DemoApp: App { var body: some Scene { WindowGroup { ContentView() } } }\n").unwrap();
+        fs::write(group.join("Badge.swift"), "import SwiftUI\nstruct Badge: View { let text: String; var body: some View { Text(text) } }\n").unwrap();
+        let file = group.join("ContentView.swift");
+        let saved = "import SwiftUI\nstruct ContentView: View { var body: some View { Badge(text: \"Saved\") } }\n#Preview { ContentView() }\n";
+        fs::write(&file, saved).unwrap();
+        let first = build_mac(saved, &file);
+        assert!(first.artifact.is_ok(), "{}", first.output);
+        assert!(first.output.contains("module"), "{}", first.output);
+        // Editing the previewed file reuses the module; the edit shadows it.
+        let edited = "import SwiftUI\nstruct ContentView: View { var body: some View { VStack { Badge(text: \"Edited\"); Badge(text: \"Twice\") } } }\n#Preview { ContentView() }\n";
+        let second = build_mac(edited, &file);
+        assert!(second.artifact.is_ok(), "{}", second.output);
+        assert!(second.output.contains("Using the precompiled module"), "{}", second.output);
+        let artifact = second.artifact.unwrap();
+        assert_eq!(artifact.support.len(), 1);
+        assert!(artifact.support[0].is_file());
+        // The library loads, finding its module beside it.
+        let library = unsafe { libloading::Library::new(&artifact.library) };
+        assert!(library.is_ok(), "{:?}", library.err());
     }
 
     #[test]

@@ -44,7 +44,7 @@ func call(_ object: AnyObject, _ selector: String) -> AnyObject? {
 @MainActor
 final class Device {
     let device: AnyObject
-    let display: AnyObject
+    private(set) var display: AnyObject
     let hid: AnyObject
     let sendImp: SendMessage
     let mouse: MouseMessage
@@ -80,20 +80,8 @@ final class Device {
         else { throw BridgeError(description: "Simulator \(udid) was not found") }
         self.device = device
 
-        guard let io = call(device, "io"), let ports = io.value(forKey: "ioPorts") as? [AnyObject] else {
-            throw BridgeError(description: "The simulator has no IO ports; is it booted?")
-        }
-        var found: (AnyObject, IOSurface)?
-        for port in ports {
-            guard let descriptor = call(port, "descriptor"),
-                descriptor.responds(to: NSSelectorFromString("framebufferSurface")),
-                let surface = call(descriptor, "framebufferSurface") as? IOSurface
-            else { continue }
-            found = (descriptor, surface)
-            break
-        }
-        guard let (display, surface) = found else {
-            throw BridgeError(description: "The simulator screen is not available yet")
+        guard let (display, surface) = Device.findDisplay(device) else {
+            throw BridgeError(description: "The simulator screen is not available yet; is it booted?")
         }
         self.display = display
         self.surface = surface
@@ -130,7 +118,46 @@ final class Device {
     }
 
     /// Calls `frame` for every new frame and `surfaces` when the framebuffer is replaced.
+    /// The display port that currently has a framebuffer. CoreSimulator can
+    /// replace display descriptors (for example when apps are installed), and
+    /// the port order is not fixed.
+    static func findDisplay(_ device: AnyObject) -> (AnyObject, IOSurface)? {
+        guard let io = call(device, "io"), let ports = io.value(forKey: "ioPorts") as? [AnyObject] else {
+            return nil
+        }
+        for port in ports {
+            guard let descriptor = call(port, "descriptor"),
+                descriptor.responds(to: NSSelectorFromString("framebufferSurface")),
+                let surface = call(descriptor, "framebufferSurface") as? IOSurface
+            else { continue }
+            return (descriptor, surface)
+        }
+        return nil
+    }
+
+    private var callbacks: (frame: () -> Void, surfaces: (IOSurface) -> Void)?
+
+    /// Switches to a new display descriptor or framebuffer when the current
+    /// one was replaced. Returns whether anything changed.
+    func refreshDisplay() -> Bool {
+        guard let (descriptor, surface) = Device.findDisplay(device) else { return false }
+        let sameDisplay = descriptor === display
+        let sameSurface = self.surface.map { IOSurfaceGetID($0) == IOSurfaceGetID(surface) } ?? false
+        if sameDisplay && sameSurface { return false }
+        if !sameDisplay {
+            display = descriptor
+            if let callbacks { register(frame: callbacks.frame, surfaces: callbacks.surfaces) }
+        }
+        if !sameSurface { callbacks?.surfaces(surface) }
+        return true
+    }
+
     func observe(frame: @escaping () -> Void, surfaces: @escaping (IOSurface) -> Void) {
+        callbacks = (frame, surfaces)
+        register(frame: frame, surfaces: surfaces)
+    }
+
+    private func register(frame: @escaping () -> Void, surfaces: @escaping (IOSurface) -> Void) {
         let selector = NSSelectorFromString(
             "registerScreenCallbacksWithUUID:callbackQueue:frameCallback:surfacesChangedCallback:propertiesChangedCallback:")
         guard display.responds(to: selector) else { return }
@@ -167,6 +194,13 @@ final class ScreenView: NSView {
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+
+    // AppKit redraws layer-backed views and would clear `contents`; show the
+    // framebuffer whenever it updates the layer instead of drawing.
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        layer?.contents = device.surface
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     func refresh() {
@@ -276,9 +310,19 @@ final class Bridge {
     let overlay = OverlayController()
     var view: ScreenView?
 
+    private var displayTimer: Timer?
+
     init(device: Device) {
         self.device = device
         overlay.onReveal = { _ in send(["event": "shown"]) }
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.device.refreshDisplay() else { return }
+                self.view?.refresh()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        displayTimer = timer
         device.observe(
             frame: { [weak self] in self?.view?.refresh() },
             surfaces: { [weak self] surface in

@@ -285,6 +285,8 @@ impl CompletionProvider for Session {
                 CompletionResponse::List(list) => &mut list.items,
             };
             for item in items {
+                // Apple's documentation embeds images that the popup cannot show.
+                item.documentation = item.documentation.take().map(hover::completion_documentation);
                 if let Some(edit) = &mut item.text_edit {
                     match edit {
                         CompletionTextEdit::Edit(edit) => {
@@ -554,16 +556,24 @@ impl CodeActionProvider for Session {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<()>> {
-        let version = self.sync(&state.read(cx).value());
+        // The editor calls this while it is being updated, so it cannot be
+        // read here. Edits keep the document in sync, so the version that
+        // SourceKit-LSP last saw tells whether the action is stale.
+        let version = self.document.borrow().0;
         if action.data.as_ref().and_then(Value::as_i64) != Some(i64::from(version)) {
             return Task::ready(Err(anyhow::anyhow!("Swift code action is stale")));
         }
-        let result = action
+        let edits = match action
             .edit
             .context("Missing code action edits")
             .and_then(|edit| local_edits(&edit, &self.uri))
-            .and_then(|edits| state.update(cx, |state, cx| apply_edits(state, edits, window, cx)));
-        Task::ready(result)
+        {
+            Ok(edits) => edits,
+            Err(error) => return Task::ready(Err(error)),
+        };
+        window.spawn(cx, async move |cx| {
+            state.update_in(cx, |state, window, cx| apply_edits(state, edits, window, cx))?
+        })
     }
 }
 

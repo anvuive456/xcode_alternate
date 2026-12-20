@@ -116,7 +116,9 @@ fn parse_arguments(text: &str) -> Arguments {
     for (index, argument) in split_top_level(inner).into_iter().enumerate() {
         let argument = argument.trim();
         if index == 0 && argument.starts_with('"') {
-            result.name = argument[1..].split_once('"').map(|(name, _)| name.to_owned());
+            result.name = argument[1..]
+                .split_once('"')
+                .map(|(name, _)| name.to_owned());
             continue;
         }
         let label = argument
@@ -151,14 +153,15 @@ fn parse_trait(text: &str) -> Option<Layout> {
         ".sizeThatFitsLayout" => return Some(Layout::SizeThatFits),
         _ => {}
     }
-    let inner = compact
-        .strip_prefix(".fixedLayout(")?
-        .strip_suffix(')')?;
+    let inner = compact.strip_prefix(".fixedLayout(")?.strip_suffix(')')?;
     let mut width = None;
     let mut height = None;
     for part in inner.split(',') {
         let (label, value) = part.split_once(':')?;
-        let value = value.parse::<f64>().ok().filter(|v| *v > 0. && v.is_finite())?;
+        let value = value
+            .parse::<f64>()
+            .ok()
+            .filter(|v| *v > 0. && v.is_finite())?;
         match label {
             "width" => width = Some(value),
             "height" => height = Some(value),

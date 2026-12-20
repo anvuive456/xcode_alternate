@@ -1,18 +1,28 @@
+mod assets;
 mod canvas;
+mod file_icons;
 mod navigator;
+mod xcodeproj;
+mod project_editor;
+mod signing_teams;
 mod panes;
 mod preview_session;
+mod schemes;
 mod preview;
 use navigator::Project;
 mod swift_commands;
 mod swift_lsp;
+mod swift_wrap;
 mod welcome;
 use swift_commands::Lookup;
 
 use futures::StreamExt;
 use gpui_kit::component::{
-    Theme, ThemeMode, TitleBar,
-    input::{Editor, EditorState, GoToDefinition, InputEvent, ShowCompletions, ShowHover},
+    Sizable, Theme, ThemeMode, TitleBar,
+    input::{
+        Editor, EditorState, GoToDefinition, InputEvent, ShowCompletions, ShowHover,
+        ToggleCodeActions,
+    },
 };
 use gpui_kit::{prelude::*, *};
 use serde_json::json;
@@ -35,6 +45,8 @@ actions!(
 );
 
 const SAMPLE: &str = include_str!("../examples/macOS/DeskNotes/ContentView.swift");
+/// Line height relative to the 14 pt code font, close to Xcode's spacing.
+const EDITOR_LINE_HEIGHT: f32 = 1.3;
 const EDITOR_BG: u32 = 0x1b1c22;
 const EDGE: u32 = 0x393b43;
 const DIVIDER: u32 = 0x484c58;
@@ -80,6 +92,9 @@ struct Workspace {
     canvas_cells: canvas::CellBounds,
     /// The iPhone frame was chosen automatically for an iOS target.
     ios_frame_applied: bool,
+    /// The user picked the run destination; keep it instead of the default.
+    destination_chosen: bool,
+    default_destination: Task<()>,
 }
 
 pub enum DocumentEvent {
@@ -179,8 +194,11 @@ impl Workspace {
             canvas: canvas::Canvas::default(),
             canvas_cells: Default::default(),
             ios_frame_applied: false,
+            destination_chosen: false,
+            default_destination: Task::ready(()),
         };
         app.start_lsp(cx);
+        app.choose_default_destination(cx);
         app
     }
 
@@ -265,6 +283,11 @@ impl Workspace {
         self.diagnostics_task = Task::ready(());
         self.editor.update(cx, |editor, cx| {
             *editor.lsp_mut() = Default::default();
+            // Wrap with … works without SourceKit-LSP and lists first.
+            editor
+                .lsp_mut()
+                .code_action_providers
+                .push(Rc::new(swift_wrap::WrapProvider));
             if let Some(diagnostics) = editor.diagnostics_mut() {
                 diagnostics.clear();
             }
@@ -554,7 +577,7 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
-                    .py_2()
+                    .pt_1()
                     .font_family("Menlo")
                     .text_size(px(14.))
                     .child(
@@ -562,6 +585,10 @@ impl Render for Workspace {
                             .readonly(self.read_only)
                             .appearance(false)
                             .bordered(false)
+                            // Small insets and Xcode-like line spacing instead
+                            // of the form-sized defaults (1.5 line height).
+                            .xsmall()
+                            .line_height(relative(EDITOR_LINE_HEIGHT))
                             .h_full(),
                     ),
             )
@@ -584,7 +611,7 @@ fn main() -> std::io::Result<()> {
         None => None,
     };
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::AllAssets)
+        .with_assets(assets::AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             Theme::change(ThemeMode::Dark, None, cx);
@@ -601,6 +628,8 @@ fn main() -> std::io::Result<()> {
                 KeyBinding::new("f12", GoToDefinition, Some("Input")),
                 KeyBinding::new("ctrl-space", ShowCompletions, Some("Input")),
                 KeyBinding::new("cmd-k", ShowHover, Some("Input")),
+                // Xcode-like Embed in: Wrap with VStack, HStack, Button, …
+                KeyBinding::new("alt-space", ToggleCodeActions, Some("Input")),
                 KeyBinding::new("shift-f12", SwiftReferences, Some("Input")),
                 KeyBinding::new("cmd-t", SwiftWorkspaceSymbols, Some("Input")),
                 KeyBinding::new("cmd-shift-o", SwiftSymbols, Some("Input")),

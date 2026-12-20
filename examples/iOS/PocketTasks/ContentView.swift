@@ -6,13 +6,14 @@ struct ContentView: View {
         let title: String
         var done = false
     }
+    private let list: [Int] = [10]
 
     @State private var tasks = [
         Item(title: "Pack charging cable"),
         Item(title: "Download the map"),
-        Item(title: "Check train times", done: true)
+        Item(title: "Check train times", done: true),
     ]
-    @State private var draft = ""
+    @State private var draft = "hêhh"
 
     private var remaining: Int {
         tasks.count(where: { !$0.done })
@@ -27,7 +28,6 @@ struct ContentView: View {
                     }
                     .onDelete { tasks.remove(atOffsets: $0) }
                 }
-
                 Section("Add a task") {
                     TextField("Task name", text: $draft)
                         .onSubmit(addTask)
@@ -37,9 +37,9 @@ struct ContentView: View {
             }
             .navigationTitle("Pocket Tasks")
             #if os(iOS)
-            .toolbar {
-                EditButton()
-            }
+                .toolbar {
+                    EditButton() 
+                }
             #endif
         }
     }
