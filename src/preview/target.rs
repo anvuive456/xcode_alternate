@@ -215,6 +215,39 @@ pub fn parse_plist(text: &str) -> Option<Plist> {
     parser.value()
 }
 
+/// Locate an existing value without rewriting the surrounding OpenStep file.
+pub(crate) fn plist_value_range(text: &str, keys: &[&str]) -> Option<std::ops::Range<usize>> {
+    fn find(parser: &mut PlistParser<'_>, keys: &[&str]) -> Option<std::ops::Range<usize>> {
+        let Some((wanted, rest)) = keys.split_first() else {
+            parser.skip();
+            let start = parser.at;
+            parser.value()?;
+            return Some(start..parser.at);
+        };
+        parser.expect(b'{')?;
+        while parser.peek()? != b'}' {
+            let Plist::String(key) = parser.value()? else {
+                return None;
+            };
+            parser.expect(b'=')?;
+            if key == *wanted {
+                return find(parser, rest);
+            }
+            parser.value()?;
+            parser.expect(b';')?;
+        }
+        None
+    }
+    find(
+        &mut PlistParser {
+            bytes: text.as_bytes(),
+            text,
+            at: 0,
+        },
+        keys,
+    )
+}
+
 struct PlistParser<'a> {
     bytes: &'a [u8],
     text: &'a str,
@@ -439,7 +472,16 @@ pub fn xcode_targets(project: &Path) -> Option<Vec<Target>> {
                 path.extension().is_some_and(|ext| {
                     matches!(
                         ext.to_str(),
-                        Some("swift" | "xcassets" | "json" | "png" | "jpg" | "strings" | "ttf" | "otf")
+                        Some(
+                            "swift"
+                                | "xcassets"
+                                | "json"
+                                | "png"
+                                | "jpg"
+                                | "strings"
+                                | "ttf"
+                                | "otf"
+                        )
                     )
                 })
             });
@@ -657,7 +699,12 @@ mod tests {
         assert_eq!(target.deployment.as_deref(), Some("17.0"));
         assert_eq!(target.sources.len(), 2);
         assert!(target.contains(&ios));
-        assert!(target.swift_flags.windows(2).any(|w| w == ["-swift-version", "5"]));
+        assert!(
+            target
+                .swift_flags
+                .windows(2)
+                .any(|w| w == ["-swift-version", "5"])
+        );
         assert!(target.swift_flags.windows(2).any(|w| w == ["-D", "DEBUG"]));
 
         let mac = resolve(&examples.join("macOS/DeskNotes/ContentView.swift"));

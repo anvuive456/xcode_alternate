@@ -49,11 +49,25 @@ impl Workspace {
             let mut launched = None;
             if let (Destination::Simulator { udid, .. }, Ok(artifact)) =
                 (&request.destination, &build.artifact)
-                && let Some(app) = &artifact.app
             {
+                let started = std::time::Instant::now();
                 launched = Some(
-                    simulator::launch(udid, app, &launch, artifact.directory(), &mut build.output)
-                        .and_then(|()| preview::bridge_executable(&mut build.output)),
+                    simulator::present(
+                        udid,
+                        &artifact.library,
+                        &artifact.support,
+                        artifact.resources.as_deref(),
+                        &launch,
+                        artifact.directory(),
+                        &mut build.output,
+                    )
+                    .and_then(|()| {
+                        build.output.push_str(&format!(
+                            "Swapped into the preview app in {:.2}s.\n",
+                            started.elapsed().as_secs_f64()
+                        ));
+                        preview::bridge_executable(&mut build.output)
+                    }),
                 );
             }
             (build, launched)
@@ -297,7 +311,50 @@ impl Workspace {
         cx.notify();
     }
 
+    /// iOS targets preview on a simulator by default, shown in the canvas,
+    /// so the controls look like iOS. Prefers a booted iPhone.
+    pub(crate) fn choose_default_destination(&mut self, cx: &mut Context<Self>) {
+        if !self.can_preview() {
+            return;
+        }
+        let path = self.path.clone();
+        let task = cx.background_spawn(async move {
+            let target = preview::target::resolve(&path);
+            if target.platform != preview::target::Platform::Ios {
+                return (target, None);
+            }
+            let mut devices = simulator::devices();
+            if devices.is_empty() {
+                devices = simulator::refresh().unwrap_or_default();
+            }
+            let device = devices
+                .iter()
+                .find(|d| d.booted && d.name.contains("iPhone"))
+                .or_else(|| devices.iter().find(|d| d.name.contains("iPhone")))
+                .or(devices.first())
+                .cloned();
+            (target, device)
+        });
+        self.default_destination = cx.spawn(async move |this, cx| {
+            let (target, device) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.target.get_or_insert(target);
+                if let Some(device) = device
+                    && !this.destination_chosen
+                    && this.destination == Destination::MacIsolated
+                {
+                    this.destination = Destination::Simulator {
+                        udid: device.udid,
+                        name: device.name,
+                    };
+                    cx.notify();
+                }
+            });
+        });
+    }
+
     pub(crate) fn set_destination(&mut self, destination: Destination, cx: &mut Context<Self>) {
+        self.destination_chosen = true;
         if self.destination == destination {
             return;
         }

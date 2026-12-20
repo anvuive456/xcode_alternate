@@ -60,15 +60,12 @@ impl Home {
         cx: &mut Context<Self>,
     ) {
         let project = cx.new(|cx| Project::new(path, saved, window, cx));
-        recents::record(project.read(cx).root());
+        recents::record(project.read(cx).recent_path());
         self._subscription = Some(cx.subscribe_in(
             &project,
             window,
             |this, _, event: &ProjectEvent, window, cx| match event {
-                ProjectEvent::Opened(root) => {
-                    recents::record(root);
-                    this.recents = recents::load();
-                }
+                ProjectEvent::OpenRequested(path) => this.open(path.clone(), window, cx),
                 ProjectEvent::Closed => {
                     this.project = None;
                     this._subscription = None;
@@ -331,10 +328,13 @@ enum Target {
     File(PathBuf, String),
 }
 
-/// Bundles such as `.xcodeproj` open their containing folder, which is what the
-/// navigator and SourceKit-LSP use as the workspace root.
+/// Keep an explicit Xcode bundle so folders containing several projects open
+/// the selected one. Other workspace bundles use their containing folder.
 fn resolve(path: &Path) -> std::io::Result<Target> {
     if path.is_dir() {
+        if path.extension().is_some_and(|ext| ext == "xcodeproj") {
+            return Ok(Target::Folder(path.to_path_buf()));
+        }
         let bundle = path
             .extension()
             .and_then(|ext| ext.to_str())
@@ -418,7 +418,9 @@ pub mod recents {
 
     fn file() -> Option<PathBuf> {
         let home = std::env::var_os("HOME")?;
-        Some(PathBuf::from(home).join("Library/Application Support/Alternate Xcode/recent-projects"))
+        Some(
+            PathBuf::from(home).join("Library/Application Support/Alternate Xcode/recent-projects"),
+        )
     }
 
     fn read_all() -> Vec<PathBuf> {
@@ -468,7 +470,10 @@ pub mod recents {
     /// Existing folders only. Missing entries stay in the file in case a
     /// volume is temporarily unmounted.
     pub fn load() -> Vec<PathBuf> {
-        read_all().into_iter().filter(|path| path.is_dir()).collect()
+        read_all()
+            .into_iter()
+            .filter(|path| path.is_dir())
+            .collect()
     }
 
     pub fn record(path: &Path) {
@@ -502,7 +507,7 @@ mod tests {
     }
 
     #[test]
-    fn xcode_bundle_and_package_open_their_folder() {
+    fn preserves_explicit_xcode_bundle_and_resolves_package_folder() {
         let dir = tempfile::tempdir().unwrap();
         let bundle = dir.path().join("App.xcodeproj");
         fs::create_dir(&bundle).unwrap();
@@ -511,7 +516,7 @@ mod tests {
         let file = dir.path().join("View.swift");
         fs::write(&file, "import SwiftUI").unwrap();
 
-        assert!(matches!(resolve(&bundle), Ok(Target::Folder(root)) if root == dir.path()));
+        assert!(matches!(resolve(&bundle), Ok(Target::Folder(root)) if root == bundle));
         assert!(matches!(resolve(&package), Ok(Target::Folder(root)) if root == dir.path()));
         assert!(matches!(resolve(&file), Ok(Target::File(path, _)) if path == file));
         assert!(matches!(kind(dir.path()), Kind::Package));

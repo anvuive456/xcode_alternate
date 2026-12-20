@@ -23,10 +23,11 @@ Pane chỉ xuất hiện cho file Swift có `#Preview { ... }`. View SwiftUI ch�
 - **Reset State** tạo lại view từ bản build hiện tại, đưa `@State` về giá trị ban đầu.
 - **Đích chạy.** Nút đầu thanh canvas chọn nơi chạy preview:
   - **My Mac** (mặc định): preview chạy trong tiến trình phụ `AlternatePreviewHost`. Tiến trình này vẽ view trong một panel không viền nằm đúng vị trí canvas và đi theo cửa sổ IDE khi di chuyển. Nếu preview crash (force unwrap, index ngoài mảng…), canvas báo lý do, IDE vẫn chạy, và bấm Run (⌘R) để khởi động lại. Tiến trình phụ được build một lần rồi lưu trong `~/Library/Caches/Alternate Xcode`.
-  - Với target iOS, canvas mở sẵn khung iPhone 16. Một dòng nhắc cho biết preview đang dùng SwiftUI của macOS (Toggle hiện thành checkbox, không có thanh điều hướng iOS), kèm nút chạy trên simulator để xem đúng giao diện iOS.
+  - **Target iOS mặc định chạy trên iOS Simulator** (ưu tiên iPhone đang boot), nên canvas hiện đúng giao diện iOS. Nếu bạn chọn My Mac, canvas mở khung iPhone 16 kèm dòng nhắc rằng preview đang dùng SwiftUI của macOS (Toggle hiện thành checkbox, không có thanh điều hướng iOS).
   - **My Mac (in IDE process)**: chạy view ngay trong IDE như trước, nhanh hơn một chút nhưng crash sẽ làm IDE thoát.
-  - **iOS Simulator**: danh sách lấy từ `xcrun simctl`. Preview được build thành app iOS nhỏ, ký ad-hoc, rồi cài và mở trên thiết bị. Simulator chạy ẩn, app Simulator không cần mở. Màn hình thiết bị hiện ngay trong canvas, trong khung máy, như canvas của Xcode. Bấm, kéo và cuộn bằng trackpad được chuyển thành thao tác chạm. Sau khi bấm vào màn hình, phím gõ được gửi tới thiết bị; bấm lại vào editor để gõ code. Nút Sun/Moon và menu **Dynamic Type** áp dụng ngay qua `simctl ui`. Sửa mã thì app được cài lại sau khi ngừng gõ, còn màn hình vẫn tiếp tục stream. Tính năng này dùng framework riêng CoreSimulator và SimulatorKit, giống Xcode. **Open Simulator App** mở app Simulator nếu cần nút Home hoặc xoay máy.
+  - **iOS Simulator**: danh sách lấy từ `xcrun simctl`. Simulator chạy ẩn, không cần mở app Simulator. Màn hình thiết bị hiện ngay trong canvas, trong khung máy, như canvas của Xcode. Bấm, kéo và cuộn bằng trackpad được chuyển thành thao tác chạm. Sau khi bấm vào màn hình, phím gõ được gửi tới thiết bị; bấm lại vào editor để gõ code. Nút Sun/Moon và menu **Dynamic Type** áp dụng ngay qua `simctl ui`. Một app preview được cài lên simulator **một lần**. Mỗi lần sửa, preview được biên dịch thành dylib, chép vào thư mục dữ liệu của app, và app thay view gốc mà không khởi động lại: không chớp màn hình, khoảng 0,05 giây sau khi biên dịch xong. `@State` được đặt lại sau mỗi lần sửa. Tính năng này dùng framework riêng CoreSimulator và SimulatorKit, giống Xcode. **Open Simulator App** mở app Simulator nếu cần nút Home hoặc xoay máy.
 - **Selectable mode.** Bật nút Scan rồi bấm vào một view trong canvas. View được viền xanh, editor mở file và đặt con trỏ tại chuỗi tạo ra view đó, ví dụ `Text("Desk Notes")`. Cách tìm dựa vào nhãn accessibility của view, nên view không có chữ hay nhãn sẽ không tìm được.
+- **Biên dịch nhanh.** Các file khác của target được biên dịch một lần thành module (`-enable-testing`, preview dùng qua `@testable import`) và cache trong `~/Library/Caches/Alternate Xcode/modules`. Mỗi lần sửa chỉ biên dịch lại file đang xem. Với target 40 file, mỗi lần sửa giảm từ khoảng 6,2 giây xuống 0,3 giây. Module chỉ build lại khi các file khác thay đổi. Kiểu khai báo trong file đang sửa che kiểu trùng tên trong module, nên preview luôn dùng code mới nhất. Nếu không build được bằng module, app tự biên dịch tất cả cùng lúc như trước.
 - **Build theo target.** Preview đọc target thật:
   - Project Xcode: đọc `project.pbxproj`, gồm group thường và folder đồng bộ của Xcode 16 (có tính membership exceptions). Từ đó lấy file nguồn, resource, `SDKROOT`, deployment target, `SWIFT_VERSION`, `SWIFT_ACTIVE_COMPILATION_CONDITIONS` và `OTHER_SWIFT_FLAGS`.
   - Swift package: đọc `swift package dump-package`. Nếu target có dependency hoặc resource, app chạy `swift build --target` một lần để build dependency, rồi import và link chúng vào preview. `Bundle.module` dùng được. Dependency chỉ build lại khi file ngoài target thay đổi.
@@ -36,7 +37,7 @@ Pane chỉ xuất hiện cho file Swift có `#Preview { ... }`. View SwiftUI ch�
 - **Resource.** Asset catalog được biên dịch bằng `actool`, các resource khác được chép vào bundle của tiến trình phụ hoặc app iOS, nên `Image("Logo")` và `Color("Brand")` dùng được. Chế độ in IDE process không có resource.
 - **Build Console.** Bấm dòng lỗi dạng `File.swift:12:5: error:` để mở file và đặt con trỏ tại vị trí đó. Nội dung `print()` của preview chạy trong tiến trình phụ cũng hiện ở đây.
 
-Hiện chưa có: `PreviewModifier` qua `traits: .modifier(...)` (SwiftUI không có API công khai để áp dụng modifier ngoài Xcode), thiết bị iOS thật (cần ký bằng tài khoản developer), preview iOS cho package target có dependency, và hiển thị màn hình Simulator ngay trong canvas.
+Hiện chưa có: `PreviewModifier` qua `traits: .modifier(...)` (SwiftUI không có API công khai để áp dụng modifier ngoài Xcode), thiết bị iOS thật (cần ký bằng tài khoản developer), preview iOS cho package target có dependency hoặc resource.
 
 Chạy `cargo test` để kiểm tra nhận diện `#Preview`, đọc target, build cho macOS, tiến trình phụ (gồm crash có chủ ý), build app iOS và package có dependency. `cargo test -- --ignored` thêm một bài kiểm tra boot simulator thật, cài và mở preview.
 
@@ -57,11 +58,41 @@ Kéo hai thanh chia dọc để chỉnh chiều rộng navigator, editor và Swi
 
 ## Navigator và tab
 
-Chạy `cargo run -- /path/to/project` hoặc dùng **⌘O** để mở thư mục. Navigator hiển thị cây thư mục trên đĩa. Bấm thư mục để mở hoặc thu gọn, bấm file để mở tab, và bấm lại file để chọn tab đã có. Dùng nút Refresh Files khi cây thư mục thay đổi bên ngoài ứng dụng.
+Chạy `cargo run -- /path/to/project` hoặc dùng **⌘O** để mở thư mục. Nếu thư mục chứa `.xcodeproj`, navigator hiển thị cây group/file của project, gồm cả group ảo và folder đồng bộ Xcode 16. Với thư mục thường, navigator hiển thị cây thư mục trên đĩa. Bấm thư mục để mở hoặc thu gọn, bấm file để mở tab, và bấm lại file để chọn tab đã có. Dùng nút Refresh Files khi cây thư mục thay đổi bên ngoài ứng dụng.
 
 Dùng hai nút mũi tên ở đầu dải tab để lùi hoặc tiến qua các file đã mở. Hàng dưới dải tab hiển thị đường dẫn tương đối của file đang chọn.
 
 **⌘0** ẩn hoặc hiện navigator. **⌘W** đóng tab đang chọn và hỏi xác nhận nếu file có thay đổi chưa lưu. Mỗi tab giữ buffer, vị trí con trỏ và trạng thái preview riêng khi chuyển qua lại.
+
+## Tab Project Settings
+
+Mở `.xcodeproj` hoặc thư mục chứa project sẽ tự hiện navigator bên trái và mở tab cấu hình project. Bấm tên project với biểu tượng xanh trong navigator để mở lại tab; nút mũi tên bên cạnh dùng để thu gọn cây. Tab source và tab project cùng tồn tại, có thể đóng riêng bằng nút X hoặc ⌘W. Khi mở đích khác bằng ⌘O, app hỏi xác nhận nếu còn file chưa lưu.
+
+Title bar có menu **Scheme** cạnh tên project, lấy từ các file `.xcscheme` dùng chung và của người dùng hiện tại. Scheme đang chọn được giữ khi bấm Refresh Files nếu vẫn có trong danh sách. SwiftUI Preview tiếp tục dùng target của file đang mở.
+
+Trong tab project, chọn **Project** hoặc một **Target**, rồi chọn cấu hình **Debug/Release** (hoặc cấu hình riêng của project):
+
+- **General:** sửa tên sản phẩm, bundle identifier, version/build, deployment target và phiên bản Swift.
+- **Signing & Capabilities** (khi chọn target): đổi Automatic/Manual, chọn Team từ project hoặc provisioning profile cài trên máy, và chỉnh bundle identifier, certificate, provisioning profile cùng đường dẫn entitlements. Menu Team có mục nhập ID cho team chưa có trong danh sách. Hiển thị capabilities đã bật trong project.
+- **Build Settings:** lọc theo tên hoặc giá trị, xem giá trị kế thừa từ project, bấm **Edit** để sửa một giá trị. Có thể sửa giá trị dạng danh sách hoặc dictionary bằng JSON.
+- **Build Phases:** thêm file có sẵn trong project vào phase tương thích hoặc gỡ file khỏi phase. Gỡ file chỉ đổi membership, giữ file trên đĩa.
+
+Nút **Apply** lưu ngay vào đúng cấu hình được chọn trong `project.pbxproj`, giữ nguyên các cấu hình khác. Nếu file đã thay đổi bên ngoài, thao tác lưu bị từ chối và yêu cầu **Reload**. Sau khi lưu, SourceKit-LSP của các tab Swift được khởi động lại và preview được yêu cầu cập nhật khi hoạt động. Preview hiện vẫn lấy cấu hình Debug; chọn Release trong tab settings chỉ quyết định nơi lưu thay đổi.
+
+Giá trị hiển thị lấy từ `.pbxproj`, chưa phân giải `xcconfig`, biến build settings hoặc mặc định SDK. Chưa có thêm/xóa target, thêm/xóa hoặc sắp xếp phase, chỉnh script hay cấu hình provisioning đầy đủ. Nếu thư mục có nhiều `.xcodeproj`, app chọn project đầu tiên theo tên; mở trực tiếp bundle để chọn chính xác project cần dùng.
+
+## Scheme
+
+Với project Xcode, nút scheme trên thanh tiêu đề mở menu gồm các scheme đang hiện (dấu ✓ đánh dấu scheme đang chọn), sau đó là:
+
+- **Edit Scheme…** (⌘<):
+  - Build: các target được build và cho hành động nào (Analyze, Test, Run, Profile, Archive).
+  - Run: Build Configuration, Executable, Arguments Passed On Launch và Environment Variables, mỗi mục có ô bật/tắt.
+  - Test, Profile, Analyze, Archive: Build Configuration. Archive có thêm tuỳ chọn Reveal Archive in Organizer.
+- **New Scheme…**: chọn target, đặt tên, chọn Shared.
+- **Manage Schemes…**: mỗi scheme có Show (ẩn khỏi menu) và Shared (lưu trong `xcshareddata` để cả nhóm dùng, hoặc trong `xcuserdata` của riêng bạn), cùng các nút Edit, Duplicate, Rename, Delete (có xác nhận). Có thêm New Scheme… và Autocreate Schemes Now (tạo scheme cho mỗi target chưa có).
+
+Ứng dụng đọc và ghi trực tiếp file `.xcscheme` cùng `xcschememanagement.plist`, theo đúng định dạng của Xcode. Những phần editor chưa hiển thị, như pre/post action, test plan hay cấu hình StoreKit, được giữ nguyên khi lưu.
 
 ## SourceKit-LSP
 
@@ -83,6 +114,7 @@ Kiểm tra toolchain bằng `xcrun --find sourcekit-lsp`. Editor tự khởi đ�
 | ⌘⇧Space | Xem chữ ký hàm |
 | F2 | Đổi tên symbol trong file hiện tại |
 | ⌘. | Xem quick fixes cho vùng đang chọn |
+| ⌥Space | Wrap with: bọc view SwiftUI tại con trỏ (cùng các modifier của nó) hoặc các dòng đang chọn trong VStack, HStack, ZStack, Group, List, ScrollView, NavigationStack, Form, Section, Button, `if` hoặc `ForEach`. Placeholder đầu tiên như `<#condition#>` được chọn sẵn để gõ đè. Các mục này cũng hiện trong menu ⌘. |
 | ⌥⇧F | Định dạng file |
 | ⌘⇧L | Khởi động lại SourceKit-LSP |
 

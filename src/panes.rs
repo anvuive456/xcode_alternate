@@ -39,10 +39,7 @@ pub fn parse_diagnostic(text: &str) -> Option<Diagnostic<'_>> {
     None
 }
 
-fn output_lines(
-    output: &str,
-    project: WeakEntity<crate::navigator::Project>,
-) -> Vec<AnyElement> {
+fn output_lines(output: &str, project: WeakEntity<crate::navigator::Project>) -> Vec<AnyElement> {
     let mut elements = Vec::new();
     let mut plain = String::new();
     let flush = |plain: &mut String, elements: &mut Vec<AnyElement>| {
@@ -63,8 +60,11 @@ fn output_lines(
             "warning" => 0xf2c46d,
             _ => 0x9cb8ff,
         };
-        let (path, line_number, column) =
-            (PathBuf::from(diagnostic.path), diagnostic.line, diagnostic.column);
+        let (path, line_number, column) = (
+            PathBuf::from(diagnostic.path),
+            diagnostic.line,
+            diagnostic.column,
+        );
         let project = project.clone();
         elements.push(
             div()
@@ -177,6 +177,7 @@ pub fn console(document: Option<&Entity<Workspace>>, cx: &App) -> impl IntoEleme
 
 pub fn status_bar(
     document: Option<&Entity<Workspace>>,
+    project_name: Option<&str>,
     left: Button,
     right: impl IntoElement,
     cx: &App,
@@ -206,7 +207,11 @@ pub fn status_bar(
             .child(div().flex_1())
             .child(div().min_w_0().truncate().child(doc.lsp_status.clone()))
     } else {
-        info.child("No file selected")
+        info.child(
+            project_name
+                .map(|name| format!("Project Settings · {name}"))
+                .unwrap_or_else(|| "No file selected".into()),
+        )
     };
     bar()
         .id("workspace-status")

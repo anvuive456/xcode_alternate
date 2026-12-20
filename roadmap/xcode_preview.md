@@ -8,7 +8,7 @@ Mục tiêu là phát triển canvas SwiftUI của Alternate Xcode thành previe
 - **Đích chạy:**
   - My Mac (mặc định) chạy preview trong tiến trình phụ, nên preview crash thì IDE vẫn chạy.
   - My Mac (in IDE process) chạy view ngay trong IDE.
-  - iOS Simulator: chọn thiết bị qua `simctl`, cài và mở app preview. Simulator chạy ẩn, màn hình được stream vào canvas trong khung máy, và chuột, cuộn, bàn phím được chuyển vào thiết bị (CoreSimulator/SimulatorKit). Dynamic Type và giao diện sáng/tối áp dụng trực tiếp.
+  - iOS Simulator (mặc định cho target iOS): app preview cài một lần, mỗi lần sửa thay dylib trong app đang chạy (~0,05 giây, không chớp). Simulator chạy ẩn, màn hình được stream vào canvas trong khung máy, và chuột, cuộn, bàn phím được chuyển vào thiết bị (CoreSimulator/SimulatorKit). Dynamic Type và giao diện sáng/tối áp dụng trực tiếp.
 - **Build theo target thật:**
   - Project Xcode: đọc `project.pbxproj`, gồm group thường và folder đồng bộ Xcode 16, cùng build settings.
   - Swift package: đọc `dump-package`, build dependency bằng `swift build` rồi link vào preview.
@@ -22,6 +22,13 @@ Mục tiêu là phát triển canvas SwiftUI của Alternate Xcode thành previe
 - [Đọc target](../src/preview/target.rs), [compiler bridge](../src/preview.rs).
 - [Host trong IDE](../swift/preview/host.swift), [tiến trình phụ](../swift/helpers/remote_host.swift) và [client của nó](../src/preview/remote.rs).
 - [iOS Simulator](../src/preview/simulator.rs), [app shell iOS](../swift/preview/ios_host.swift), [bridge màn hình simulator](../swift/helpers/sim_bridge.swift) và [client của nó](../src/preview/sim_screen.rs), [panel dùng chung](../swift/helpers/overlay.swift).
+
+## Cập nhật tích hợp project
+
+- Navigator đã dùng group/file của `.xcodeproj`, hỗ trợ group ảo và folder đồng bộ; thư mục thường vẫn dùng cây trên đĩa.
+- Có tab Project Settings với Project/Targets, chọn riêng configuration, General và Build Settings có thể lưu; Build Phases cho thêm/gỡ file có sẵn trong project.
+- Lưu setting giữ nguyên cấu hình khác, từ chối ghi nếu file đã thay đổi bên ngoài, cập nhật SourceKit-LSP và preview sau lưu.
+- Chưa có thêm/xóa target hoặc phase, chỉnh script hay phân giải xcconfig. Cấu hình preview vẫn là Debug, độc lập với cấu hình đang chỉnh sửa.
 
 ## Danh sách tính năng
 

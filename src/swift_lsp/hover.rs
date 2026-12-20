@@ -1,4 +1,4 @@
-use lsp_types::{HoverContents, MarkedString, MarkupContent, MarkupKind};
+use lsp_types::{Documentation, HoverContents, MarkedString, MarkupContent, MarkupKind};
 use markdown::{ParseOptions, mdast::Node};
 use std::ops::Range;
 
@@ -19,6 +19,19 @@ pub(super) fn tooltip_contents(contents: HoverContents) -> HoverContents {
         kind: MarkupKind::Markdown,
         value: replace_images(value),
     })
+}
+
+/// Completion documentation is shown in the same kind of popup as hovers.
+pub(super) fn completion_documentation(documentation: Documentation) -> Documentation {
+    match documentation {
+        Documentation::MarkupContent(markup) if markup.kind == MarkupKind::Markdown => {
+            Documentation::MarkupContent(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value: replace_images(markup.value),
+            })
+        }
+        other => other,
+    }
 }
 
 fn marked_value(item: MarkedString) -> String {
@@ -101,6 +114,21 @@ mod tests {
             replace_images(source.into()),
             "📘 **SwiftUI**\n\nA preview with text\n\n```swift\nlet sample = \"![code](example)\"\n```"
         );
+    }
+
+    #[test]
+    fn completion_documentation_drops_multiline_image_alt() {
+        let documentation = completion_documentation(Documentation::MarkupContent(MarkupContent {
+            kind: MarkupKind::Markdown,
+            value: "Shows a list.\n\n![A list with\nthree rows](list.png)".into(),
+        }));
+        let Documentation::MarkupContent(markup) = documentation else {
+            panic!("markdown expected");
+        };
+        assert!(!markup.value.contains("!["), "{}", markup.value);
+        assert!(markup.value.contains("A list with three rows"), "{}", markup.value);
+        let plain = completion_documentation(Documentation::String("![x](y)".into()));
+        assert_eq!(plain, Documentation::String("![x](y)".into()));
     }
 
     #[test]
