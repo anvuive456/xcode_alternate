@@ -62,10 +62,13 @@ pub fn file_icon(path: &Path, folder: bool, expanded: bool) -> (IconName, u32) {
         .extension()
         .map(|ext| ext.to_string_lossy().to_lowercase())
         .unwrap_or_default();
+    // Asset catalogs open in the asset editor, so they show as a leaf too.
+    if extension == "xcassets" {
+        return (IconName::Images, PROJECT);
+    }
     if folder {
         return match extension.as_str() {
             "xcodeproj" | "xcworkspace" => (IconName::Hammer, PROJECT),
-            "xcassets" => (IconName::Images, PROJECT),
             "lproj" => (IconName::Globe, FOLDER),
             "swiftpm" | "bundle" | "framework" | "xcframework" | "app" => {
                 (IconName::Package, FOLDER)

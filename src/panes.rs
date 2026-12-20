@@ -177,7 +177,8 @@ pub fn console(document: Option<&Entity<Workspace>>, cx: &App) -> impl IntoEleme
 
 pub fn status_bar(
     document: Option<&Entity<Workspace>>,
-    project_name: Option<&str>,
+    // What the bar says when no text document is shown.
+    label: Option<String>,
     left: Button,
     right: impl IntoElement,
     cx: &App,
@@ -207,11 +208,7 @@ pub fn status_bar(
             .child(div().flex_1())
             .child(div().min_w_0().truncate().child(doc.lsp_status.clone()))
     } else {
-        info.child(
-            project_name
-                .map(|name| format!("Project Settings · {name}"))
-                .unwrap_or_else(|| "No file selected".into()),
-        )
+        info.child(label.unwrap_or_else(|| "No file selected".into()))
     };
     bar()
         .id("workspace-status")

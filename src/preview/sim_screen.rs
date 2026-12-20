@@ -29,12 +29,8 @@ impl SimulatorScreen {
         udid: &str,
         events: UnboundedSender<HostEvent>,
     ) -> Result<Self> {
-        let developer = Command::new("xcode-select")
-            .arg("-p")
-            .output()
-            .ok()
-            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-            .filter(|path| !path.is_empty())
+        let developer = crate::xcode_setup::developer_dir()
+            .map(|dir| dir.to_string_lossy().into_owned())
             .unwrap_or_else(|| "/Applications/Xcode.app/Contents/Developer".into());
         let mut child = Command::new(executable)
             .args([udid, &developer])

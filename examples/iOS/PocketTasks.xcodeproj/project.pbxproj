@@ -9,12 +9,14 @@
 /* Begin PBXBuildFile section */
 		3B79E3659BF5F932232EA7F7 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B0288545A720408A565494B /* ContentView.swift */; };
 		7DC12D731929FCFDAE57C9A1 /* PocketTasksApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0F862B1037C3A4074F35450 /* PocketTasksApp.swift */; };
+		6D2B3C4E5F60718293A4B5C6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5C1A2B3D4E5F60718293A4B5 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		26563483C97BC82366BC72E6 /* PocketTasks.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PocketTasks.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		9B0288545A720408A565494B /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		C0F862B1037C3A4074F35450 /* PocketTasksApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketTasksApp.swift; sourceTree = "<group>"; };
+		5C1A2B3D4E5F60718293A4B5 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -29,6 +31,7 @@
 		83ED326A32944C90A423052E /* PocketTasks */ = {
 			isa = PBXGroup;
 			children = (
+				5C1A2B3D4E5F60718293A4B5 /* Assets.xcassets */,
 				9B0288545A720408A565494B /* ContentView.swift */,
 				C0F862B1037C3A4074F35450 /* PocketTasksApp.swift */,
 			);
@@ -51,6 +54,7 @@
 			buildConfigurationList = 4A6EC3F79A55AB4E25139AA4 /* Build configuration list for PBXNativeTarget "PocketTasks" */;
 			buildPhases = (
 				E77125BEB1E1AE6D2BB201CB /* Sources */,
+				7E3C4D5F60718293A4B5C6D7 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -90,6 +94,17 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		7E3C4D5F60718293A4B5C6D7 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6D2B3C4E5F60718293A4B5C6 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		E77125BEB1E1AE6D2BB201CB /* Sources */ = {
@@ -171,6 +186,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 2T5X5T62JM;
@@ -192,6 +208,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 2T5X5T62JM;
