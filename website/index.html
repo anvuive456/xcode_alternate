@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Alternate Xcode: trình soạn SwiftUI có live preview cho macOS</title>
+  <meta name="description" content="Trình soạn SwiftUI gọn nhẹ cho macOS. Preview chạy thật trên Mac hoặc iOS Simulator, cập nhật khi bạn ngừng gõ.">
+  <meta property="og:title" content="Alternate Xcode">
+  <meta property="og:description" content="Trình soạn SwiftUI gọn nhẹ cho macOS, có live preview trên Mac và iOS Simulator.">
+  <meta property="og:image" content="assets/editor-preview.jpg">
+  <link rel="icon" type="image/png" href="assets/favicon-64.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip" href="#main" data-i18n="skip">Bỏ qua tới nội dung</a>
+
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="brand" href="#top">
+        <img src="assets/icon-256.png" alt="" width="32" height="32">
+        <span>Alternate Xcode</span>
+      </a>
+      <nav aria-label="Trang" data-i18n-aria="navLabel">
+        <a href="#features" data-i18n="navFeatures">Tính năng</a>
+        <a href="#install" data-i18n="navInstall">Cài đặt</a>
+        <a href="https://github.com/anvuive456/xcode_alternate">GitHub</a>
+      </nav>
+      <div class="lang" role="group" aria-label="Ngôn ngữ" data-i18n-aria="langLabel">
+        <button type="button" data-lang="vi" aria-pressed="true">VI</button>
+        <button type="button" data-lang="en" aria-pressed="false">EN</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top">
+      <div class="wrap hero-head">
+        <h1 data-i18n="heroTitle">Sửa SwiftUI, thấy kết quả ngay.</h1>
+        <div class="hero-side">
+        <p class="lead" data-i18n="heroLead">Trình soạn SwiftUI gọn nhẹ cho macOS. Preview chạy thật trên Mac hoặc trong iOS Simulator, và tự cập nhật khi bạn ngừng gõ.</p>
+        <div class="cta-row">
+          <a class="button" id="download" href="https://github.com/anvuive456/xcode_alternate/releases/latest/download/Alternate-Xcode-macOS.dmg">
+            <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18"><path d="M10 3v10m0 0-4-4m4 4 4-4M4 16h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span data-i18n="download">Tải về cho macOS</span>
+          </a>
+          <a class="text-link" href="#install" data-i18n="seeInstall">Xem cách cài đặt</a>
+        </div>
+        <p class="release-note" id="release-note" data-i18n="releaseNote">Cho Apple silicon và Intel, macOS 13 trở lên. Cần cài Xcode.</p>
+        </div>
+      </div>
+
+      <div class="wrap">
+        <figure class="demo" aria-labelledby="demo-caption">
+          <div class="window">
+            <div class="window-bar" aria-hidden="true">
+              <span class="light red"></span><span class="light yellow"></span><span class="light green"></span>
+              <span class="window-title">WelcomeCard.swift</span>
+            </div>
+            <div class="demo-body">
+              <div class="editor" role="group" aria-label="Mã SwiftUI có thể sửa" data-i18n-aria="editorLabel">
+<pre><code><span class="ln"></span><span class="kw">import</span> SwiftUI
+<span class="ln"></span>
+<span class="ln"></span><span class="kw">struct</span> <span class="ty">WelcomeCard</span>: <span class="ty">View</span> {
+<span class="ln"></span>    <span class="kw">var</span> body: <span class="kw">some</span> <span class="ty">View</span> {
+<span class="ln"></span>        <span class="ty">VStack</span>(alignment: .leading, spacing: <span class="nu">6</span>) {
+<span class="ln"></span>            <span class="ty">Text</span>(<span class="st">"<input class="code-input" id="title-input" type="text" value="Chào buổi sáng" maxlength="28" spellcheck="false" aria-label="Tiêu đề" data-i18n-aria="titleLabel">"</span>)
+<span class="ln"></span>                .font(.title2.bold())
+<span class="ln"></span>            <span class="ty">Text</span>(<span class="st">"<input class="code-input" id="subtitle-input" type="text" value="Còn 3 việc cho hôm nay" maxlength="36" spellcheck="false" aria-label="Dòng phụ" data-i18n-aria="subtitleLabel">"</span>)
+<span class="ln"></span>                .opacity(<span class="nu">0.8</span>)
+<span class="ln"></span>        }
+<span class="ln"></span>        .foregroundStyle(.white)
+<span class="ln"></span>        .padding(<span class="nu">20</span>)
+<span class="ln"></span>        .background(.<button class="code-token" id="tint-button" type="button" aria-label="Đổi màu nền" data-i18n-aria="tintLabel">blue</button>.gradient,
+<span class="ln"></span>                    in: .rect(cornerRadius: <input class="code-input number" id="radius-input" type="number" min="0" max="40" value="16" aria-label="Bo góc" data-i18n-aria="radiusLabel">))
+<span class="ln"></span>    }
+<span class="ln"></span>}
+<span class="ln"></span>
+<span class="ln"></span><span class="mc">#Preview</span> {
+<span class="ln"></span>    <span class="ty">WelcomeCard</span>()
+<span class="ln"></span>}</code></pre>
+              </div>
+              <div class="canvas">
+                <div class="preview-card" id="preview-card" aria-live="polite">
+                  <strong id="preview-title">Chào buổi sáng</strong>
+                  <span id="preview-subtitle">Còn 3 việc cho hôm nay</span>
+                </div>
+                <p class="canvas-status"><span class="dot" id="status-dot"></span><span id="status-text" data-i18n="statusLive">Live</span></p>
+              </div>
+            </div>
+          </div>
+          <figcaption id="demo-caption" data-i18n="demoCaption">Thử sửa chữ, bấm vào màu hoặc đổi số bo góc trong code. Preview bên phải đổi theo, giống trong app.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="features" id="features" aria-labelledby="features-title">
+      <div class="wrap">
+        <h2 id="features-title" data-i18n="previewTitle">Preview là app thật, không phải ảnh chụp</h2>
+        <p class="section-lead" data-i18n="previewLead">Mỗi <code>#Preview</code> được biên dịch và chạy, nên nút bấm, ô nhập và cuộn đều dùng được. Chọn chạy trên My Mac hoặc một iPhone Simulator; màn hình Simulator hiện ngay trong canvas. Nếu build lỗi, view cũ vẫn ở đó và lỗi hiện trong Build Console.</p>
+        <img class="shot" src="assets/editor-preview.jpg" width="2000" height="1230" loading="lazy" alt="Alternate Xcode mở ContentView.swift của project Pocket Tasks, bên phải là preview chạy trên iPhone Simulator." data-i18n-alt="shotEditorAlt">
+
+        <dl class="feature-list">
+          <div>
+            <dt data-i18n="f1t">Gợi ý code và nhảy tới định nghĩa</dt>
+            <dd data-i18n="f1d">SourceKit-LSP của Xcode lo phần autocomplete, hover, đổi tên, tìm tham chiếu và format.</dd>
+          </div>
+          <div>
+            <dt data-i18n="f2t">Mở thẳng project Xcode</dt>
+            <dd data-i18n="f2d">Cây group như Xcode, chọn scheme, sửa build settings, signing và build phases ngay trong app.</dd>
+          </div>
+          <div>
+            <dt data-i18n="f3t">Swift Package và file lẻ</dt>
+            <dd data-i18n="f3d">Mở thư mục có <code>Package.swift</code>, hoặc chỉ một file Swift có <code>#Preview</code>.</dd>
+          </div>
+          <div>
+            <dt data-i18n="f4t">Nhanh và nhẹ</dt>
+            <dd data-i18n="f4d">Viết bằng Rust, giao diện vẽ trên GPU. Preview chạy trong tiến trình riêng, nên view lỗi không làm sập trình soạn.</dd>
+          </div>
+        </dl>
+
+        <div class="assets-row">
+          <div class="assets-text">
+            <h2 data-i18n="assetsTitle">Asset Catalog như trong Xcode</h2>
+            <p data-i18n="assetsLead">Mở <code>.xcassets</code> để quản lý ảnh, màu và icon app. Kéo ảnh từ Finder vào, chọn Any/Dark, chỉnh màu bằng mã hex hoặc từng kênh. Thay đổi được ghi ngay vào <code>Contents.json</code>, và preview tự build lại.</p>
+          </div>
+          <img class="shot" src="assets/asset-catalog.jpg" width="2000" height="1230" loading="lazy" alt="Trình soạn Asset Catalog đang mở image set Logo với ba ô 1x, 2x, 3x." data-i18n-alt="shotAssetsAlt">
+        </div>
+      </div>
+    </section>
+
+    <section class="install" id="install" aria-labelledby="install-title">
+      <div class="wrap">
+        <h2 id="install-title" data-i18n="installTitle">Cài đặt</h2>
+        <ol class="steps">
+          <li>
+            <h3 data-i18n="s1t">Cài Xcode</h3>
+            <p data-i18n="s1d">Alternate Xcode dùng trình biên dịch Swift, SDK và iOS Simulator của Xcode. Cài Xcode từ <a href="https://apps.apple.com/app/xcode/id497799835">App Store</a> rồi mở nó một lần để đồng ý license. Nếu thiếu bước nào, app sẽ nhắc khi mở.</p>
+          </li>
+          <li>
+            <h3 data-i18n="s2t">Tải và cài app</h3>
+            <p data-i18n="s2d">Tải file DMG ở trên, mở nó, rồi kéo <strong>Alternate Xcode</strong> vào thư mục <strong>Applications</strong>.</p>
+          </li>
+          <li>
+            <h3 data-i18n="s3t">Mở lần đầu</h3>
+            <p data-i18n="s3d">Bản hiện tại chưa được Apple notarize, nên macOS sẽ chặn lần mở đầu. Sau khi bị chặn, vào <strong>System Settings → Privacy &amp; Security</strong> và bấm <strong>Open Anyway</strong>. Cách khác là chạy lệnh sau trong Terminal rồi mở lại app:</p>
+            <div class="command">
+              <code id="quarantine-command">xattr -dr com.apple.quarantine "/Applications/Alternate Xcode.app"</code>
+              <button type="button" class="copy" data-copy="quarantine-command" data-i18n="copy">Sao chép</button>
+            </div>
+          </li>
+          <li>
+            <h3 data-i18n="s4t">Mở project và chạy preview</h3>
+            <p data-i18n="s4d">Chọn <strong>Open Project or Folder…</strong> rồi mở một thư mục, file <code>.xcodeproj</code>, <code>Package.swift</code> hoặc file Swift. Mở file có <code>#Preview</code> và bấm <kbd>⌘</kbd><kbd>R</kbd>.</p>
+          </li>
+        </ol>
+
+        <div class="requirements">
+          <h3 data-i18n="reqTitle">Yêu cầu</h3>
+          <ul>
+            <li data-i18n="req1">macOS 13 trở lên, Apple silicon hoặc Intel</li>
+            <li data-i18n="req2">Xcode bản đầy đủ từ App Store (Command Line Tools không đủ)</li>
+            <li data-i18n="req3">Preview iOS cần thêm iOS Simulator runtime, tải trong Xcode → Settings → Components</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <p data-i18n="footer">Alternate Xcode là dự án độc lập, không liên quan tới Apple. Xcode, SwiftUI và macOS là thương hiệu của Apple Inc.</p>
+      <p><a href="https://github.com/anvuive456/xcode_alternate" data-i18n="footerSource">Mã nguồn và báo lỗi trên GitHub</a> <span aria-hidden="true">/</span> <a href="https://github.com/anvuive456/xcode_alternate/releases" data-i18n="footerReleases">Tất cả bản phát hành</a></p>
+    </div>
+  </footer>
+
+  <script src="main.js" defer></script>
+</body>
+</html>

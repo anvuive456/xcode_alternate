@@ -150,7 +150,7 @@ scripts/package-macos.sh --no-dmg        # chỉ tạo .app
 
 Kết quả nằm trong `dist/`: `Alternate Xcode.app`, `Alternate-Xcode-<version>-<arch>.dmg` và file `.sha256`. Máy build cần Xcode, vì GPUI biên dịch shader Metal lúc build, và Rust theo `rust-toolchain.toml`. Script tự thêm target Rust còn thiếu. Version lấy từ `Cargo.toml`, build number là số commit. App yêu cầu macOS 13 trở lên. Info.plist, entitlements và mã vẽ icon nằm trong `packaging/macos/`.
 
-**Ký và notarize.** Mặc định app được ký ad hoc nên chạy được trên máy build. Trên máy khác, Gatekeeper sẽ chặn lần mở đầu; người dùng phải chuột phải → **Open**, hoặc chạy `xattr -dr com.apple.quarantine "/Applications/Alternate Xcode.app"`. Để phát hành, đặt các biến môi trường sau:
+**Ký và notarize.** Mặc định app được ký ad hoc nên chạy được trên máy build. Trên máy khác, Gatekeeper sẽ chặn lần mở đầu. Người dùng vào System Settings → Privacy & Security và bấm **Open Anyway**, hoặc chạy `xattr -dr com.apple.quarantine "/Applications/Alternate Xcode.app"`. Để phát hành, đặt các biến môi trường sau:
 
 | Biến | Ý nghĩa |
 |---|---|
@@ -166,4 +166,14 @@ Khi có identity và thông tin notarize, script ký DMG, gửi notarize, chờ 
 
 ```sh
 git tag v0.1.0 && git push origin v0.1.0
+```
+
+## Trang web
+
+Trang giới thiệu nằm trong `website/`: HTML, CSS và JS tĩnh, không cần bước build. Trang có hai ngôn ngữ, tiếng Việt và tiếng Anh, và mặc định theo ngôn ngữ của trình duyệt. Nút tải luôn trỏ tới `Alternate-Xcode-macOS.dmg` của bản phát hành mới nhất; workflow release upload file này kèm theo file có số phiên bản. Workflow `.github/workflows/pages.yml` deploy trang lên GitHub Pages mỗi khi `website/` thay đổi trên `main`.
+
+Xem thử trên máy:
+
+```sh
+python3 -m http.server 8000 --directory website
 ```
