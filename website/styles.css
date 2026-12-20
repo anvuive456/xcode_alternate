@@ -255,7 +255,7 @@ h3 { font-size: var(--step-2); letter-spacing: -0.01em; }
   background-size: 16px 16px;
 }
 .preview-card {
-  --tint: #0a84ff;
+  --tint: #0a63d6;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -264,11 +264,12 @@ h3 { font-size: var(--step-2); letter-spacing: -0.01em; }
   border-radius: 16px;
   color: var(--white);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", var(--sans);
-  background: linear-gradient(to bottom, color-mix(in srgb, var(--tint), white 12%), color-mix(in srgb, var(--tint), black 12%));
+  /* Only darker than the tint, so the lightest point keeps text contrast. */
+  background: linear-gradient(to bottom, var(--tint), color-mix(in srgb, var(--tint), black 15%));
   transition: opacity 160ms ease;
 }
 .preview-card strong { font-size: 1.375rem; line-height: 1.2; overflow-wrap: anywhere; }
-.preview-card span { opacity: 0.8; overflow-wrap: anywhere; }
+.preview-card span { opacity: 0.9; overflow-wrap: anywhere; }
 .preview-card.building { opacity: 0.55; }
 
 .canvas-status {

@@ -100,13 +100,13 @@
   const statusDot = document.getElementById("status-dot");
   const statusText = document.getElementById("status-text");
 
-  // SwiftUI system colors, light appearance.
+  // Deeper than SwiftUI's system colors, so white text stays readable (WCAG AA).
   const TINTS = [
-    ["blue", "#0a84ff"],
-    ["indigo", "#5e5ce6"],
-    ["green", "#30b158"],
-    ["orange", "#ff9500"],
-    ["pink", "#ff2d55"],
+    ["blue", "#0a63d6"],
+    ["indigo", "#4b47d6"],
+    ["green", "#1d7a3b"],
+    ["orange", "#a85400"],
+    ["pink", "#c2185b"],
   ];
   let tint = 0;
   // Text fields the visitor changed keep their text when the language changes.
