@@ -188,7 +188,7 @@ impl Session {
     ) -> Task<Result<T>> {
         self.sync(source);
         params["textDocument"] = json!({"uri": self.uri});
-        let response = self.rpc.request(method, params, &cx.background_executor());
+        let response = self.rpc.request(method, params, cx.background_executor());
         cx.background_executor()
             .spawn(async move { Ok(serde_json::from_value(response.await?)?) })
     }
@@ -197,7 +197,7 @@ impl Session {
         let response = self.rpc.request(
             "workspace/symbol",
             json!({"query": query}),
-            &cx.background_executor(),
+            cx.background_executor(),
         );
         cx.background_executor().spawn(async move {
             let symbols: Option<Vec<SymbolInformation>> = serde_json::from_value(response.await?)?;

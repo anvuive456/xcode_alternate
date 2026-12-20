@@ -1,3 +1,5 @@
+mod asset_catalog;
+mod asset_editor;
 mod assets;
 mod canvas;
 mod file_icons;
@@ -14,6 +16,7 @@ mod swift_commands;
 mod swift_lsp;
 mod swift_wrap;
 mod welcome;
+mod xcode_setup;
 use swift_commands::Lookup;
 
 use futures::StreamExt;
@@ -596,8 +599,13 @@ impl Render for Workspace {
 }
 
 fn main() -> std::io::Result<()> {
+    xcode_setup::use_installed_xcode();
     // Without a path, start on the welcome screen to pick a project.
-    let initial = match std::env::args_os().nth(1) {
+    // Finder may pass a `-psn_…` process serial number to apps it launches.
+    let argument = std::env::args_os()
+        .skip(1)
+        .find(|arg| !arg.to_string_lossy().starts_with("-psn_"));
+    let initial = match argument {
         Some(arg) => {
             let path = std::path::absolute(PathBuf::from(arg))?;
             let path = path.canonicalize().unwrap_or(path);

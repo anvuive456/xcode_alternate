@@ -1,6 +1,14 @@
 # Alternate Xcode
 
-Bản đầu dành cho macOS, dùng GPUI Kit và SwiftUI qua AppKit. Cần Rust 1.100 qua rustup và bộ công cụ Apple có `xcrun swiftc` cùng macOS SDK.
+Bản đầu dành cho macOS, dùng GPUI Kit và SwiftUI qua AppKit. Để build cần Rust 1.100 qua rustup và Xcode.
+
+Người dùng chỉ cần cài **Xcode**. App dùng trình biên dịch Swift, SDK, SourceKit-LSP, `actool` và iOS Simulator của Xcode qua `xcrun`. Command Line Tools không đủ vì thiếu iOS SDK, `actool` và Simulator. Nếu `xcode-select` đang trỏ vào Command Line Tools, app tự dùng Xcode đã cài mà không cần `sudo`. Khi mở, app kiểm tra Xcode và hiện thông báo nếu:
+
+- chưa cài Xcode: nút **Get Xcode** mở trang Xcode trên App Store;
+- Xcode chưa chấp nhận license hoặc chưa cài thành phần lần đầu: nút **Open Xcode** mở Xcode để hoàn tất;
+- Xcode được cài sau khi app đã mở: nút **Restart** khởi động lại app.
+
+App tự kiểm tra lại khi cửa sổ được kích hoạt lại, hoặc khi bấm **Check Again**. Preview trên iOS Simulator còn cần runtime iOS, tải trong Xcode → Settings → Components.
 
 - `cargo run` mở màn hình Welcome. Bấm **Open Project or Folder…** (⌘O) để chọn thư mục, `.xcodeproj`, `Package.swift` hoặc một file Swift. Danh sách **Recent Projects** bên phải mở lại project đã dùng, nút X trên mỗi dòng xoá project khỏi danh sách. Danh sách lưu ở `~/Library/Application Support/Alternate Xcode/recent-projects`.
 - **⌘⇧W** hoặc nút Close Project trên navigator đóng project và quay về màn hình Welcome. Nếu còn file chưa lưu, ứng dụng hỏi xác nhận.
@@ -81,6 +89,18 @@ Nút **Apply** lưu ngay vào đúng cấu hình được chọn trong `project.
 
 Giá trị hiển thị lấy từ `.pbxproj`, chưa phân giải `xcconfig`, biến build settings hoặc mặc định SDK. Chưa có thêm/xóa target, thêm/xóa hoặc sắp xếp phase, chỉnh script hay cấu hình provisioning đầy đủ. Nếu thư mục có nhiều `.xcodeproj`, app chọn project đầu tiên theo tên; mở trực tiếp bundle để chọn chính xác project cần dùng.
 
+## Asset Catalog
+
+Bấm một `.xcassets` trong navigator, hoặc chạy `cargo run -- examples/iOS/PocketTasks/Assets.xcassets`, để mở trình soạn asset trong tab riêng. Bố cục giống Xcode: danh sách asset bên trái, các ô (well) của asset đang chọn ở giữa và inspector bên phải. Mọi thay đổi ghi ngay vào `Contents.json` theo định dạng của Xcode, nên không cần ⌘S.
+
+- **Danh sách:** nút **+** tạo Image Set, Color Set, App Icon iOS (một kích thước 1024, có Dark và Tinted), App Icon macOS hoặc Folder, và có mục **Import Images…**. Nút **−** chuyển asset vào Thùng rác sau khi xác nhận. Ô Filter lọc theo tên. Kéo asset vào folder để di chuyển. Kéo file ảnh từ Finder vào danh sách để tạo image set; `logo.png`, `logo@2x.png` và `logo@3x.png` được gộp vào một set, còn một file PDF hoặc SVG đơn lẻ được tạo thành set một scale và bật Preserve Vector Data.
+- **Image Set:** kéo ảnh vào ô, hoặc bấm đúp ô hay bấm **Choose…** để chọn file. **Clear** gỡ ảnh khỏi ô và xóa file khỏi set. Inspector có Appearances (None, Any/Dark, Any/Light/Dark), Scales (Single hoặc Individual), Render As và Preserve Vector Data.
+- **Color Set:** chọn ô rồi sửa bằng color picker, mã hex, các kênh Red/Green/Blue (0–255) và Opacity (%), cùng color space (sRGB, Display P3, Extended Range). Màu hệ thống như `systemBlueColor` hiển thị gần đúng và chuyển thành màu tùy chỉnh khi sửa.
+- **App Icon:** App Icon iOS hỗ trợ Appearances None hoặc Any/Dark/Tinted. App Icon nhận PNG và JPEG.
+- **Folder:** bật **Provides Namespace** để tên asset có tiền tố folder, ví dụ `Image("Icons/Star")`. Footer của mỗi asset hiển thị tên dùng trong code.
+
+Nếu thay đổi làm mất ô đang có ảnh, app hỏi xác nhận trước khi xóa các ảnh đó. Mỗi lần catalog thay đổi, các preview đang chạy được build lại, vì preview biên dịch catalog bằng `actool`. Thumbnail PDF và HEIC được tạo bằng `sips`. Symbol set, data set và các loại asset khác hiện trong danh sách nhưng chưa sửa được trong app. Bấm lại tab catalog để đọc lại thay đổi từ bên ngoài.
+
 ## Scheme
 
 Với project Xcode, nút scheme trên thanh tiêu đề mở menu gồm các scheme đang hiện (dấu ✓ đánh dấu scheme đang chọn), sau đó là:
@@ -119,3 +139,31 @@ Kiểm tra toolchain bằng `xcrun --find sourcekit-lsp`. Editor tự khởi đ�
 | ⌘⇧L | Khởi động lại SourceKit-LSP |
 
 Editor hiển thị chẩn đoán, semantic highlighting, inlay hints và màu do server cung cấp. Định nghĩa ở file khác mở trong tab của cùng workspace. Giao diện SDK dạng `.swiftinterface` mở ở chế độ chỉ đọc. Rename và quick fix áp dụng các chỉnh sửa trong file hiện tại và hỗ trợ Undo. Chỉnh sửa qua nhiều file, thao tác với file và lệnh refactor tùy biến của server chưa được áp dụng.
+
+## Đóng gói cho macOS
+
+```sh
+scripts/package-macos.sh                 # app universal (Apple silicon + Intel) và DMG
+scripts/package-macos.sh --arch arm64    # chỉ Apple silicon, build nhanh hơn
+scripts/package-macos.sh --no-dmg        # chỉ tạo .app
+```
+
+Kết quả nằm trong `dist/`: `Alternate Xcode.app`, `Alternate-Xcode-<version>-<arch>.dmg` và file `.sha256`. Máy build cần Xcode, vì GPUI biên dịch shader Metal lúc build, và Rust theo `rust-toolchain.toml`. Script tự thêm target Rust còn thiếu. Version lấy từ `Cargo.toml`, build number là số commit. App yêu cầu macOS 13 trở lên. Info.plist, entitlements và mã vẽ icon nằm trong `packaging/macos/`.
+
+**Ký và notarize.** Mặc định app được ký ad hoc nên chạy được trên máy build. Trên máy khác, Gatekeeper sẽ chặn lần mở đầu; người dùng phải chuột phải → **Open**, hoặc chạy `xattr -dr com.apple.quarantine "/Applications/Alternate Xcode.app"`. Để phát hành, đặt các biến môi trường sau:
+
+| Biến | Ý nghĩa |
+|---|---|
+| `MACOS_SIGNING_IDENTITY` | Ví dụ `Developer ID Application: Tên (TEAMID)`. Ký với hardened runtime. |
+| `NOTARY_KEYCHAIN_PROFILE` | Profile tạo bằng `xcrun notarytool store-credentials`, hoặc dùng ba biến bên dưới |
+| `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` | Apple ID, Team ID và app-specific password cho `notarytool` |
+
+Khi có identity và thông tin notarize, script ký DMG, gửi notarize, chờ kết quả rồi staple. Entitlement `disable-library-validation` cần cho chế độ preview "My Mac (in IDE process)", vì chế độ này nạp dylib do `swiftc` build trên máy người dùng.
+
+**CI.** Workflow `.github/workflows/ci.yml` chạy trên mọi pull request và khi push vào `main`, trên runner macOS có Xcode. Các bước gồm `cargo clippy --all-targets -- -D warnings`, `cargo test` và kiểm tra cú pháp script đóng gói. Format chưa bị bắt buộc, vì code cũ chưa chạy `cargo fmt`.
+
+**GitHub Actions.** Workflow `.github/workflows/release-macos.yml` chạy khi push tag `v*` hoặc khi bấm chạy tay (workflow_dispatch). Workflow build bản universal, upload DMG làm artifact, và với tag thì tạo GitHub Release kèm DMG. Để ký và notarize trên CI, thêm các secret: `MACOS_CERTIFICATE` (file `.p12` mã hoá base64), `MACOS_CERTIFICATE_PASSWORD`, `MACOS_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID` và `APPLE_APP_PASSWORD`. Thiếu các secret này thì bản build được ký ad hoc.
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```

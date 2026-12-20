@@ -3,6 +3,8 @@ use crate::{
     DIVIDER, DocumentEvent, EDGE, EDITOR_BG, MUTED, Workspace, bar, canvas, panes, swift_lsp,
 };
 use crate::{
+    asset_catalog,
+    asset_editor::{AssetEditor, AssetsChanged},
     project_editor::{ProjectChanged, ProjectEditor},
     xcodeproj::{self, Node, XcodeProject},
 };
@@ -73,6 +75,22 @@ pub fn bind_keys(cx: &mut App) {
 
 const TAB_STRIP: u32 = 0x282a32;
 
+/// What the editor area shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Pane {
+    /// The active text document, if any.
+    Document,
+    Project,
+    /// An open asset catalog, by index into `asset_tabs`.
+    Assets(usize),
+}
+
+struct AssetTab {
+    path: PathBuf,
+    editor: Entity<AssetEditor>,
+    _subscription: Subscription,
+}
+
 struct OpenDocument {
     path: PathBuf,
     document: Entity<Workspace>,
@@ -87,7 +105,8 @@ pub struct Project {
     schemes: Vec<crate::schemes::Scheme>,
     scheme: Option<String>,
     project_editor: Option<Entity<ProjectEditor>>,
-    project_active: bool,
+    pane: Pane,
+    asset_tabs: Vec<AssetTab>,
     tree: Entity<TreeState>,
     expanded: HashSet<PathBuf>,
     tabs: Vec<OpenDocument>,
@@ -118,7 +137,8 @@ impl Project {
         cx: &mut Context<Self>,
     ) -> Self {
         let bundle = xcodeproj::bundle_of(&path);
-        let folder = path.is_dir() || bundle.is_some();
+        let catalog = asset_catalog::is_catalog(&path) && path.is_dir();
+        let folder = (path.is_dir() && !catalog) || bundle.is_some();
         let root = if let Some(bundle) = &bundle {
             bundle.parent().unwrap_or(&path).to_path_buf()
         } else if folder {
@@ -151,7 +171,8 @@ impl Project {
             schemes: Vec::new(),
             scheme: None,
             project_editor: None,
-            project_active: false,
+            pane: Pane::Document,
+            asset_tabs: Vec::new(),
             tree,
             expanded: HashSet::new(),
             tabs: Vec::new(),
@@ -182,6 +203,9 @@ impl Project {
                 project.open_project_editor(window, cx);
             }
             project.rebuild_tree(false, cx);
+        } else if catalog {
+            project.rebuild_tree(false, cx);
+            project.open_asset_catalog(path, window, cx);
         } else {
             project.add_document(path, saved, window, cx);
         }
@@ -209,7 +233,7 @@ impl Project {
             .detach();
             self.project_editor = Some(editor);
         }
-        self.project_active = true;
+        self.pane = Pane::Project;
         self.reveal_tab = true;
         self.project_editor
             .as_ref()
@@ -222,8 +246,8 @@ impl Project {
 
     fn close_project_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.project_editor = None;
-        let was_active = std::mem::replace(&mut self.project_active, false);
-        if was_active {
+        if self.pane == Pane::Project {
+            self.pane = Pane::Document;
             if let Some(index) = self.active {
                 self.focus_tab(index, window, cx);
             } else {
@@ -309,11 +333,8 @@ impl Project {
             tab.missing =
                 tab.document.read(cx).saved.is_some() && matches!(tab.path.try_exists(), Ok(false));
         }
-        let active = if self.project_active {
-            self.xcode.as_ref().map(|p| &p.bundle)
-        } else {
-            self.active.map(|index| &self.tabs[index].path)
-        };
+        let active = self.active_path();
+        let active = active.as_ref();
         if reveal
             && let Some(path) = active
             && let Ok(relative) = path.strip_prefix(&self.root)
@@ -364,6 +385,82 @@ impl Project {
         cx.notify();
     }
 
+    /// The file or bundle the editor area shows, for the navigator selection.
+    fn active_path(&self) -> Option<PathBuf> {
+        match self.pane {
+            Pane::Project => self.xcode.as_ref().map(|p| p.bundle.clone()),
+            Pane::Assets(index) => self.asset_tabs.get(index).map(|tab| tab.path.clone()),
+            Pane::Document => self.active.map(|index| self.tabs[index].path.clone()),
+        }
+    }
+
+    fn open_asset_catalog(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let index = match self.asset_tabs.iter().position(|tab| tab.path == path) {
+            Some(index) => {
+                // Pick up changes made outside the editor, as Xcode does on focus.
+                self.asset_tabs[index]
+                    .editor
+                    .update(cx, |editor, cx| editor.reload(window, cx));
+                index
+            }
+            None => {
+                let editor = cx.new(|cx| AssetEditor::new(path.clone(), window, cx));
+                let subscription = cx.subscribe(&editor, |this, _, _: &AssetsChanged, cx| {
+                    // Previews compile the catalog with actool; rebuild them.
+                    for tab in &this.tabs {
+                        tab.document.update(cx, |doc, cx| {
+                            if doc.is_swift_source() {
+                                doc.dependencies_changed(cx);
+                            }
+                        });
+                    }
+                    cx.notify();
+                });
+                self.asset_tabs.push(AssetTab {
+                    path,
+                    editor,
+                    _subscription: subscription,
+                });
+                self.asset_tabs.len() - 1
+            }
+        };
+        self.pane = Pane::Assets(index);
+        self.error = None;
+        self.reveal_tab = true;
+        self.asset_tabs[index]
+            .editor
+            .read(cx)
+            .focus_handle()
+            .focus(window, cx);
+        self.rebuild_tree(true, cx);
+    }
+
+    fn close_asset_catalog(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if index >= self.asset_tabs.len() {
+            return;
+        }
+        self.asset_tabs.remove(index);
+        match self.pane {
+            Pane::Assets(shown) if shown == index => {
+                self.pane = Pane::Document;
+                if !self.asset_tabs.is_empty() {
+                    let next = index.min(self.asset_tabs.len() - 1);
+                    self.pane = Pane::Assets(next);
+                    self.asset_tabs[next].editor.read(cx).focus_handle().focus(window, cx);
+                } else if let Some(active) = self.active {
+                    self.focus_tab(active, window, cx);
+                } else if self.project_editor.is_some() {
+                    self.open_project_editor(window, cx);
+                } else {
+                    self.tree.update(cx, |tree, cx| tree.focus(window, cx));
+                }
+            }
+            Pane::Assets(shown) if shown > index => self.pane = Pane::Assets(shown - 1),
+            _ => {}
+        }
+        self.rebuild_tree(true, cx);
+    }
+
     fn add_document(
         &mut self,
         path: PathBuf,
@@ -395,7 +492,7 @@ impl Project {
 
     /// The document whose preview the canvas shows: the pinned one, else the active tab.
     pub fn preview_document(&self) -> Option<Entity<Workspace>> {
-        if self.project_active {
+        if self.pane != Pane::Document {
             return None;
         }
         self.pinned
@@ -498,7 +595,7 @@ impl Project {
         let Some(tab) = self.tabs.get(index) else {
             return;
         };
-        self.project_active = false;
+        self.pane = Pane::Document;
         self.active = Some(index);
         self.reveal_tab = true;
         self.error = None;
@@ -510,7 +607,7 @@ impl Project {
     }
 
     fn history_available(&self, forward: bool) -> bool {
-        if self.project_active && !forward && self.active.is_some() {
+        if self.pane != Pane::Document && !forward && self.active.is_some() {
             return true;
         }
         let active = self.active.map(|index| &self.tabs[index].path);
@@ -519,7 +616,7 @@ impl Project {
     }
 
     fn navigate_tabs(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.project_active
+        if self.pane != Pane::Document
             && !forward
             && let Some(index) = self.active
         {
@@ -553,6 +650,11 @@ impl Project {
         cx: &mut Context<Self>,
     ) -> Option<Entity<Workspace>> {
         let path = path.canonicalize().unwrap_or(path);
+        // A catalog, or a file inside one, opens in the asset editor.
+        if let Some(catalog) = asset_catalog::catalog_of(&path).filter(|c| c.is_dir()) {
+            self.open_asset_catalog(catalog, window, cx);
+            return None;
+        }
         if let Some(bundle) = xcodeproj::bundle_of(&path) {
             if self.xcode.as_ref().is_some_and(|p| p.bundle == bundle) {
                 self.open_project_editor(window, cx);
@@ -683,7 +785,7 @@ impl Project {
     }
 
     fn remove_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let project_active = self.project_active;
+        let other_pane = self.pane != Pane::Document;
         let closed = self.tabs.remove(index);
         if self.pinned.as_ref() == Some(&closed.document) {
             self.pinned = None;
@@ -699,10 +801,13 @@ impl Project {
                 Some(active.min(self.tabs.len() - 1))
             }
         });
-        if project_active {
+        if other_pane {
             self.rebuild_tree(true, cx);
         } else if let Some(active) = self.active {
             self.focus_tab(active, window, cx);
+        } else if let Some(last) = self.asset_tabs.last() {
+            let path = last.path.clone();
+            self.open_asset_catalog(path, window, cx);
         } else if self.project_editor.is_some() {
             self.open_project_editor(window, cx);
         } else {
@@ -811,11 +916,7 @@ impl Project {
 
     fn navigator(&self, cx: &Context<Self>) -> impl IntoElement {
         let project = cx.weak_entity();
-        let active = if self.project_active {
-            self.xcode.as_ref().map(|p| p.bundle.clone())
-        } else {
-            self.active.map(|index| self.tabs[index].path.clone())
-        };
+        let active = self.active_path();
         div()
             .size_full()
             .flex()
@@ -960,11 +1061,13 @@ impl Project {
     }
 
     fn tab_bar(&mut self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+        let assets_start = self.tabs.len();
+        let project_index = assets_start + self.asset_tabs.len();
         if std::mem::take(&mut self.reveal_tab)
-            && let Some(index) = if self.project_active {
-                Some(self.tabs.len())
-            } else {
-                self.active
+            && let Some(index) = match self.pane {
+                Pane::Project => Some(project_index),
+                Pane::Assets(index) => Some(assets_start + index),
+                Pane::Document => self.active,
             }
         {
             let scroll = self.tab_scroll.clone();
@@ -991,7 +1094,7 @@ impl Project {
                 } else {
                     name.clone()
                 };
-                let active = !self.project_active && self.active == Some(index);
+                let active = self.pane == Pane::Document && self.active == Some(index);
                 Tab::new()
                     .group("editor-tab")
                     .when(tab.missing, |tab| tab.line_through())
@@ -1032,6 +1135,46 @@ impl Project {
                     )
             })
             .collect::<Vec<_>>();
+        for (index, tab) in self.asset_tabs.iter().enumerate() {
+            let name = display_name(&tab.path);
+            let active = self.pane == Pane::Assets(index);
+            tabs.push(
+                Tab::new()
+                    .group("editor-tab")
+                    .label(name.clone())
+                    .aria_label(tab.path.to_string_lossy().into_owned())
+                    .prefix(
+                        div()
+                            .pl_2()
+                            .child(file_icons::icon_element(&tab.path, false, false)),
+                    )
+                    .suffix(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .when(!active, |slot| {
+                                        slot.opacity(0.)
+                                            .group_hover("editor-tab", |hover| hover.opacity(1.))
+                                    })
+                                    .child(
+                                        Button::new(("close-assets-tab", index))
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::X)
+                                            .tooltip(format!("Close {name}"))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                cx.stop_propagation();
+                                                this.close_asset_catalog(index, window, cx);
+                                            })),
+                                    ),
+                            )
+                            .child(div().w(px(1.)).h(px(32.)).bg(rgb(DIVIDER))),
+                    ),
+            );
+        }
         if let Some(editor) = &self.project_editor {
             tabs.push(
                 Tab::new()
@@ -1096,17 +1239,21 @@ impl Project {
             .track_scroll(&self.tab_scroll)
             .max_width(px(230.))
             .menu(true)
-            .selected_index(if self.project_active {
-                self.tabs.len()
-            } else {
-                self.active.unwrap_or(usize::MAX)
+            .selected_index(match self.pane {
+                Pane::Project => project_index,
+                Pane::Assets(index) => assets_start + index,
+                Pane::Document => self.active.unwrap_or(usize::MAX),
             })
             .children(tabs)
             .on_click(cx.listener(|this, index: &usize, window, cx| {
-                if *index == this.tabs.len() {
-                    this.open_project_editor(window, cx);
-                } else {
+                let assets_start = this.tabs.len();
+                if *index < assets_start {
                     this.select_tab(*index, window, cx);
+                } else if let Some(tab) = this.asset_tabs.get(*index - assets_start) {
+                    let path = tab.path.clone();
+                    this.open_asset_catalog(path, window, cx);
+                } else {
+                    this.open_project_editor(window, cx);
                 }
             }))
     }
@@ -1205,7 +1352,7 @@ impl Render for Project {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self
             .active
-            .filter(|_| !self.project_active)
+            .filter(|_| self.pane == Pane::Document)
             .map(|index| self.tabs[index].document.clone());
         let previewed = self.preview_document();
         let eligible = previewed
@@ -1267,13 +1414,19 @@ impl Render for Project {
             .flex()
             .flex_col()
             .child(self.tab_bar(window, cx))
-            .when(!self.project_active, |v| v.child(self.editor_toolbar(cx)))
+            .when(self.pane == Pane::Document, |v| v.child(self.editor_toolbar(cx)))
             .when_some(self.error.clone(), |view, error| {
                 view.child(div().px_3().py_2().bg(rgb(0x512e34)).child(error))
             })
             .child(div().min_h_0().flex_1().overflow_hidden().map(|view| {
-                if self.project_active {
-                    return view.children(self.project_editor.clone());
+                match self.pane {
+                    Pane::Project => return view.children(self.project_editor.clone()),
+                    Pane::Assets(index) => {
+                        return view.children(
+                            self.asset_tabs.get(index).map(|tab| tab.editor.clone()),
+                        );
+                    }
+                    Pane::Document => {}
                 }
                 match &active {
                     Some(document) => view.child(document.clone()),
@@ -1298,7 +1451,7 @@ impl Render for Project {
                     .size(px(190.))
                     .size_range(px(86.)..Pixels::MAX)
                     .fixed()
-                    .visible(self.show_console && !self.project_active)
+                    .visible(self.show_console && self.pane == Pane::Document)
                     .child(panes::console(
                         previewed
                             .as_ref()
@@ -1357,10 +1510,14 @@ impl Render for Project {
                 cx.listener(|this, _: &ManageSchemes, window, cx| this.manage_schemes(window, cx)),
             )
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
-                if this.project_active {
-                    this.close_project_editor(window, cx);
-                } else if let Some(index) = this.active {
-                    this.close_tab(index, window, cx);
+                match this.pane {
+                    Pane::Project => this.close_project_editor(window, cx),
+                    Pane::Assets(index) => this.close_asset_catalog(index, window, cx),
+                    Pane::Document => {
+                        if let Some(index) = this.active {
+                            this.close_tab(index, window, cx);
+                        }
+                    }
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleNavigator, _, cx| {
@@ -1388,9 +1545,19 @@ impl Render for Project {
             .child(div().flex_1().min_h_0().child(columns))
             .child(panes::status_bar(
                 active.as_ref(),
-                self.project_active
-                    .then(|| self.xcode.as_ref().map(|p| p.name.as_str()))
-                    .flatten(),
+                match self.pane {
+                    Pane::Project => self
+                        .xcode
+                        .as_ref()
+                        .map(|p| format!("Project Settings · {}", p.name)),
+                    Pane::Assets(index) => self.asset_tabs.get(index).map(|tab| {
+                        format!(
+                            "Asset Catalog · {} · changes save automatically",
+                            display_name(&tab.path)
+                        )
+                    }),
+                    Pane::Document => None,
+                },
                 self.navigator_button(cx),
                 div()
                     .flex()
@@ -1441,10 +1608,12 @@ fn directory_items(
             continue;
         }
         let path = entry.path();
-        let Some(mut item) = file_item(&path, kind.is_dir()) else {
+        // Asset catalogs open in the asset editor instead of expanding.
+        let folder = kind.is_dir() && !asset_catalog::is_catalog(&path);
+        let Some(mut item) = file_item(&path, folder) else {
             continue;
         };
-        if kind.is_dir() && expanded.contains(&path) {
+        if folder && expanded.contains(&path) {
             item = match directory_items(&path, expanded) {
                 Ok(children) => item.expanded(true).children(children),
                 Err(_) => item.expanded(true).child(

@@ -2,9 +2,13 @@
 //! from disk or from the list of recently opened projects.
 
 use crate::navigator::{CloseProject, OpenFolder, Project, ProjectEvent};
-use crate::{EDGE, MUTED};
+use crate::{
+    EDGE, MUTED,
+    xcode_setup::{self, Problem},
+};
 use gpui_kit::{
     assets::IconName,
+    base::Disableable,
     component::{
         Icon, Sizable, TitleBar,
         button::{Button, ButtonVariants},
@@ -21,6 +25,11 @@ const MAX_RECENTS: usize = 12;
 
 pub struct Home {
     project: Option<Entity<Project>>,
+    /// Why Xcode cannot be used yet, from the last check.
+    xcode: Option<Problem>,
+    xcode_dismissed: bool,
+    checking_xcode: bool,
+    _activation: Subscription,
     recents: Vec<PathBuf>,
     error: Option<String>,
     focus: FocusHandle,
@@ -31,13 +40,137 @@ impl Home {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        Self {
+        // Coming back from the App Store or Xcode: look again.
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() && this.xcode.is_some() {
+                this.check_xcode(cx);
+            }
+        });
+        let mut home = Self {
             project: None,
+            xcode: None,
+            xcode_dismissed: false,
+            checking_xcode: false,
+            _activation: activation,
             recents: recents::load(),
             error: None,
             focus,
             _subscription: None,
+        };
+        home.check_xcode(cx);
+        home
+    }
+
+    fn check_xcode(&mut self, cx: &mut Context<Self>) {
+        if self.checking_xcode {
+            return;
         }
+        self.checking_xcode = true;
+        let check = cx.background_spawn(async { xcode_setup::check() });
+        cx.spawn(async move |this, cx| {
+            let problem = check.await;
+            let _ = this.update(cx, |this, cx| {
+                this.checking_xcode = false;
+                if problem != this.xcode {
+                    this.xcode_dismissed = false;
+                }
+                this.xcode = problem;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The notice shown above the start screen and projects until Xcode works.
+    fn xcode_banner(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let problem = self.xcode.as_ref().filter(|_| !self.xcode_dismissed)?;
+        let (title, detail) = match problem {
+            Problem::Missing => (
+                "Xcode is required",
+                "Alternate Xcode uses Xcode's Swift compiler, SDKs, iOS Simulator and asset tools for previews and code completion. Install Xcode from the App Store, then come back.",
+            ),
+            Problem::RestartNeeded => (
+                "Restart to use Xcode",
+                "Xcode is installed, but Alternate Xcode is not using it yet. Restart the app to use it.",
+            ),
+            Problem::NeedsSetup { .. } => (
+                "Finish setting up Xcode",
+                "Open Xcode once to accept its license and install the components it asks for, then come back.",
+            ),
+        };
+        let action = match problem {
+            Problem::Missing => Button::new("get-xcode")
+                .primary()
+                .small()
+                .label("Get Xcode")
+                .on_click(|_, _, cx| cx.open_url(xcode_setup::APP_STORE_URL)),
+            Problem::RestartNeeded => Button::new("restart-for-xcode")
+                .primary()
+                .small()
+                .label("Restart")
+                .on_click(|_, _, cx| cx.restart()),
+            Problem::NeedsSetup { app } => {
+                let app = app.clone();
+                Button::new("open-xcode")
+                    .primary()
+                    .small()
+                    .label("Open Xcode")
+                    .on_click(move |_, _, _| {
+                        let _ = std::process::Command::new("/usr/bin/open").arg(&app).spawn();
+                    })
+            }
+        };
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_4()
+                .py_2()
+                .bg(rgb(0x3a3221))
+                .border_b_1()
+                .border_color(rgb(0x5c4a24))
+                .child(
+                    Icon::new(IconName::TriangleAlert)
+                        .size(px(16.))
+                        .text_color(rgb(0xf5c451)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(rgb(0xd6cdb8))
+                                .child(detail),
+                        ),
+                )
+                .child(action)
+                .child(
+                    Button::new("check-xcode")
+                        .ghost()
+                        .small()
+                        .label(if self.checking_xcode { "Checking…" } else { "Check Again" })
+                        .disabled(self.checking_xcode)
+                        .on_click(cx.listener(|this, _, _, cx| this.check_xcode(cx))),
+                )
+                .child(
+                    Button::new("dismiss-xcode")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::X)
+                        .tooltip("Hide")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.xcode_dismissed = true;
+                            cx.notify();
+                        })),
+                ),
+        )
     }
 
     /// Opens a project immediately, as for a path given on the command line.
@@ -299,8 +432,16 @@ impl Home {
 
 impl Render for Home {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let banner = self.xcode_banner(cx);
         if let Some(project) = &self.project {
-            return div().size_full().child(project.clone()).into_any_element();
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                // The project draws the window title bar, so the notice goes below.
+                .child(div().flex_1().min_h_0().child(project.clone()))
+                .children(banner)
+                .into_any_element();
         }
         div()
             .size_full()
@@ -318,6 +459,7 @@ impl Render for Home {
                     .border_color(rgb(EDGE))
                     .child(div().text_color(rgb(MUTED)).child("Welcome")),
             )
+            .children(banner)
             .child(self.welcome(cx))
             .into_any_element()
     }
