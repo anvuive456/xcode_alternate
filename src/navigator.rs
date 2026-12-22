@@ -277,6 +277,15 @@ impl Project {
             }
         }
         self.rebuild_tree(false, cx);
+        self.refresh_build_settings(cx);
+    }
+
+    /// Files may have been added or removed outside the app.
+    pub fn refresh_build_settings(&mut self, cx: &mut Context<Self>) {
+        for tab in &self.tabs {
+            tab.document
+                .update(cx, |doc, cx| doc.refresh_build_settings(cx));
+        }
     }
 
     pub fn recent_path(&self) -> &Path {

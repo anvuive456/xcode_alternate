@@ -121,7 +121,7 @@ Kiểm tra toolchain bằng `xcrun --find sourcekit-lsp`. Editor tự khởi đ�
 - **Swift package, build server, compilation database:** root là thư mục gần nhất có `Package.swift`, cấu hình build server hoặc compilation database. SourceKit-LSP tự đọc các cấu hình này.
 - **Project Xcode:** SourceKit-LSP không đọc được `.xcodeproj`. Editor lấy target của file từ `project.pbxproj` (danh sách file, SDK, deployment target, `SWIFT_VERSION`, compilation conditions) rồi sinh `compile_commands.json` trong `~/Library/Caches/Alternate Xcode/sourcekit`. Nhờ vậy kiểu khai báo ở file khác cùng target được nhận ra và F12 mở được file đó. Project không bị ghi thêm file nào. Thanh trạng thái hiện target đang dùng, ví dụ `SourceKit-LSP · Xcode target PocketTasks (iOS)`.
 - **Thư mục không có project:** các file Swift trong cùng thư mục được xem là một module.
-- **Thêm file mới vào target:** bấm ⌘⇧L để khởi động lại SourceKit-LSP với danh sách file mới.
+- **Thêm file mới vào target:** khi quay lại cửa sổ app hoặc bấm Refresh Files, SourceKit-LSP của các tab Swift tự khởi động lại nếu danh sách file hoặc cờ biên dịch của target đã đổi, gồm cả file thêm vào folder đồng bộ Xcode 16. File Swift nằm trong thư mục của một target nhưng chưa được project liệt kê cũng được biên dịch cùng target đó. Bấm ⌘⇧L nếu muốn khởi động lại ngay.
 
 | Phím | Lệnh |
 |---|---|

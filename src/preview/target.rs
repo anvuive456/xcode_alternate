@@ -152,12 +152,28 @@ fn collect(
         };
         if keep(&path) {
             found.push(path);
-        } else if kind.is_dir()
-            && recursive
-            && !name.contains('.')
-            && !matches!(name.as_ref(), "build" | "DerivedData")
-        {
+        } else if kind.is_dir() && recursive && is_source_folder(&name) {
             collect(&path, found, recursive, keep);
+        }
+    }
+}
+
+fn is_source_folder(name: &str) -> bool {
+    !name.contains('.') && !matches!(name, "build" | "DerivedData")
+}
+
+/// `directory` and the folders below it that a recursive `collect` reads.
+/// Their modification times change when a file is added, removed or renamed.
+fn source_folders(directory: &Path, found: &mut Vec<PathBuf>) {
+    found.push(directory.to_path_buf());
+    for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
+        if found.len() >= 2000 {
+            return;
+        }
+        if entry.file_type().is_ok_and(|kind| kind.is_dir())
+            && is_source_folder(&entry.file_name().to_string_lossy())
+        {
+            source_folders(&entry.path(), found);
         }
     }
 }
@@ -354,26 +370,60 @@ impl PlistParser<'_> {
 
 type Cache<T> = Mutex<HashMap<PathBuf, (Option<SystemTime>, T)>>;
 
-static XCODE_CACHE: LazyLock<Cache<Vec<Target>>> = LazyLock::new(Default::default);
+/// The project file and every synchronized folder, with the modification
+/// times seen when the targets were read.
+type Stamps = Vec<(PathBuf, Option<SystemTime>)>;
+
+static XCODE_CACHE: LazyLock<Mutex<HashMap<PathBuf, XcodeTargets>>> =
+    LazyLock::new(Default::default);
+
+type XcodeTargets = (Stamps, Vec<Target>);
 
 fn xcode_target(project: &Path, file: &Path) -> Option<Target> {
     let pbxproj = project.join("project.pbxproj");
-    let stamp = mtime(&pbxproj);
     let targets = {
         let mut cache = XCODE_CACHE.lock().ok()?;
         match cache.get(&pbxproj) {
-            Some((cached, targets)) if *cached == stamp => targets.clone(),
+            Some((stamps, targets))
+                if stamps.iter().all(|(path, stamp)| mtime(path) == *stamp) =>
+            {
+                targets.clone()
+            }
             _ => {
-                let targets = xcode_targets(project).unwrap_or_default();
-                cache.insert(pbxproj, (stamp, targets.clone()));
+                let mut watched = vec![pbxproj.clone()];
+                let targets = xcode_targets(project, &mut watched).unwrap_or_default();
+                // Read after the targets, so a change made meanwhile is seen next time.
+                let stamps = watched
+                    .into_iter()
+                    .map(|path| {
+                        let stamp = mtime(&path);
+                        (path, stamp)
+                    })
+                    .collect();
+                cache.insert(pbxproj, (stamps, targets.clone()));
                 targets
             }
         }
     };
-    targets.into_iter().find(|target| target.contains(file))
+    if let Some(target) = targets.iter().find(|target| target.contains(file)) {
+        return Some(target.clone());
+    }
+    // A Swift file inside a target's folder that the project does not list
+    // yet, such as one just created: it can only compile with that target.
+    if file.extension().is_none_or(|ext| ext != "swift") {
+        return None;
+    }
+    let mut target = targets
+        .into_iter()
+        .filter(|target| !target.sources.is_empty() && file.starts_with(&target.directory))
+        .max_by_key(|target| target.directory.components().count())?;
+    target.sources.push(file.to_path_buf());
+    target.sources.sort();
+    Some(target)
 }
 
-pub fn xcode_targets(project: &Path) -> Option<Vec<Target>> {
+/// Reads the targets and adds every synchronized folder to `watched`.
+fn xcode_targets(project: &Path, watched: &mut Vec<PathBuf>) -> Option<Vec<Target>> {
     let root = project.parent()?.to_path_buf();
     let plist = parse_plist(&fs::read_to_string(project.join("project.pbxproj")).ok()?)?;
     let objects = plist.get("objects")?;
@@ -467,6 +517,7 @@ pub fn xcode_targets(project: &Path) -> Option<Vec<Target>> {
                     );
                 }
             }
+            source_folders(directory, watched);
             let mut found = Vec::new();
             collect(directory, &mut found, true, &|path| {
                 path.extension().is_some_and(|ext| {
@@ -741,6 +792,68 @@ mod tests {
         assert_eq!(target.sources, [app.join("A.swift"), app.join("B.swift")]);
         assert_eq!(target.resources, [app.join("Assets.xcassets")]);
         assert_eq!(target.swift_flags, ["-warnings-as-errors"]);
+    }
+
+    #[test]
+    fn sees_files_added_to_a_synchronized_folder_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let views = root.join("App/Views");
+        fs::create_dir_all(&views).unwrap();
+        fs::create_dir_all(root.join("App/ViewModels")).unwrap();
+        fs::write(views.join("Home.swift"), "").unwrap();
+        let project = root.join("App.xcodeproj");
+        fs::create_dir(&project).unwrap();
+        fs::write(
+            project.join("project.pbxproj"),
+            r#"{ objects = {
+  P = { isa = PBXProject; mainGroup = G; targets = ( T ); };
+  G = { isa = PBXGroup; children = ( S ); sourceTree = "<group>"; };
+  S = { isa = PBXFileSystemSynchronizedRootGroup; path = App; sourceTree = "<group>"; };
+  T = { isa = PBXNativeTarget; name = App; fileSystemSynchronizedGroups = ( S ); buildPhases = ( ); };
+}; rootObject = P; }"#,
+        )
+        .unwrap();
+        assert_eq!(resolve(&views.join("Home.swift")).sources, [views.join("Home.swift")]);
+
+        let model = root.join("App/ViewModels/HomeViewModel.swift");
+        fs::write(&model, "").unwrap();
+        let target = resolve(&views.join("Home.swift"));
+        assert_eq!(target.sources, [model, views.join("Home.swift")]);
+    }
+
+    #[test]
+    fn unlisted_file_in_a_target_folder_joins_that_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let app = root.join("App");
+        fs::create_dir_all(app.join("ViewModels")).unwrap();
+        fs::create_dir_all(root.join("Tools")).unwrap();
+        fs::write(app.join("Home.swift"), "").unwrap();
+        let project = root.join("App.xcodeproj");
+        fs::create_dir(&project).unwrap();
+        fs::write(
+            project.join("project.pbxproj"),
+            r#"{ objects = {
+  P = { isa = PBXProject; mainGroup = G; targets = ( T ); };
+  G = { isa = PBXGroup; children = ( A ); sourceTree = "<group>"; };
+  A = { isa = PBXGroup; children = ( H ); path = App; sourceTree = "<group>"; };
+  H = { isa = PBXFileReference; path = Home.swift; sourceTree = "<group>"; };
+  T = { isa = PBXNativeTarget; name = App; buildPhases = ( B ); buildConfigurationList = L; };
+  B = { isa = PBXSourcesBuildPhase; files = ( F ); };
+  F = { isa = PBXBuildFile; fileRef = H; };
+  L = { isa = XCConfigurationList; buildConfigurations = ( C ); };
+  C = { isa = XCBuildConfiguration; name = Debug; buildSettings = { SDKROOT = iphoneos; }; };
+}; rootObject = P; }"#,
+        )
+        .unwrap();
+        let model = app.join("ViewModels/HomeViewModel.swift");
+        let target = resolve(&model);
+        assert_eq!(target.kind, Kind::Xcode);
+        assert_eq!(target.platform, Platform::Ios);
+        assert_eq!(target.sources, [app.join("Home.swift"), model]);
+        // Outside the target's folder nothing ties the file to the target.
+        assert_eq!(resolve(&root.join("Tools/Script.swift")).kind, Kind::Folder);
     }
 
     #[test]

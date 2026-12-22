@@ -42,8 +42,14 @@ impl Home {
         focus.focus(window, cx);
         // Coming back from the App Store or Xcode: look again.
         let activation = cx.observe_window_activation(window, |this, window, cx| {
-            if window.is_window_active() && this.xcode.is_some() {
+            if !window.is_window_active() {
+                return;
+            }
+            if this.xcode.is_some() {
                 this.check_xcode(cx);
+            }
+            if let Some(project) = &this.project {
+                project.update(cx, |project, cx| project.refresh_build_settings(cx));
             }
         });
         let mut home = Self {
