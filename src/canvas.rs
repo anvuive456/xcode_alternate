@@ -288,7 +288,12 @@ pub fn preview_pane(state: PaneState, cx: &Context<Project>) -> impl IntoElement
             .flex()
             .flex_col()
             .bg(rgb(0x2b2d35))
-            .child(bar().h(px(40.)).px_3().child(title()))
+            .child(
+                bar()
+                    .h(px(40.))
+                    .px_3()
+                    .child(title("SwiftUI Preview".into())),
+            )
             .child(
                 div()
                     .flex_1()
@@ -313,18 +318,50 @@ pub fn preview_pane(state: PaneState, cx: &Context<Project>) -> impl IntoElement
         })
         .child(canvas_toolbar(document, doc, cx))
         .children(ios_notice(document, doc))
+        .when(doc.preview_paused, |pane| {
+            let resume = document.downgrade();
+            pane.child(
+                bar()
+                    .h(px(32.))
+                    .px_2()
+                    .py_1()
+                    .gap_1()
+                    .text_xs()
+                    .child(div().flex_1().min_w_0().child("Auto-update paused"))
+                    .child(
+                        Button::new("resume-updates")
+                            .xsmall()
+                            .label("Resume")
+                            .accessibility_label("Resume automatic updates")
+                            .on_click(move |_, _, cx| {
+                                let _ = resume.update(cx, |doc, cx| doc.toggle_preview_updates(cx));
+                            }),
+                    ),
+            )
+        })
+        .when(doc.build_failed && doc.native_preview.is_some(), |pane| {
+            pane.child(
+                div()
+                    .flex_none()
+                    .px_3()
+                    .py_1()
+                    .text_xs()
+                    .text_color(rgb(0xf2c46d))
+                    .child("Build failed · Showing last successful preview"),
+            )
+        })
         .child(canvas(document, doc, state.covered))
         .child(footer(doc, cx))
         .into_any_element()
 }
 
-fn title() -> Div {
+fn title(label: String) -> Div {
     div()
         .flex_1()
         .min_w_0()
         .truncate()
         .font_weight(FontWeight::SEMIBOLD)
-        .child("SwiftUI Preview")
+        .child(label)
 }
 
 fn main_toolbar(
@@ -341,16 +378,15 @@ fn main_toolbar(
     } else {
         format!("Pin {} Preview", doc.file_name())
     };
-    let updates_label = if doc.preview_paused {
-        "Resume Automatic Preview"
-    } else {
-        "Pause Automatic Preview"
-    };
     bar()
         .h(px(40.))
         .px_3()
         .gap_1()
-        .child(title())
+        .child(title(if pinned {
+            doc.file_name()
+        } else {
+            "SwiftUI Preview".into()
+        }))
         .child(
             Button::new("pin-preview")
                 .ghost()
@@ -379,18 +415,14 @@ fn main_toolbar(
                     }),
             )
         })
-        .when(doc.preview_started, |bar| {
+        .when(doc.preview_started && !doc.preview_paused, |bar| {
             bar.child(
                 Button::new("preview-update-mode")
                     .ghost()
                     .xsmall()
-                    .icon(if doc.preview_paused {
-                        IconName::Play
-                    } else {
-                        IconName::Pause
-                    })
-                    .tooltip(updates_label)
-                    .accessibility_label(updates_label)
+                    .icon(IconName::Pause)
+                    .tooltip("Pause automatic updates")
+                    .accessibility_label("Pause automatic updates")
                     .on_click(move |_, _, cx| {
                         let _ = updates_doc.update(cx, |doc, cx| doc.toggle_preview_updates(cx));
                     }),
@@ -400,8 +432,14 @@ fn main_toolbar(
             Button::new("run-preview")
                 .primary()
                 .xsmall()
-                .icon(IconName::Play)
-                .label(if doc.busy { "Building" } else { "Run" })
+                .when(!doc.preview_paused, |button| button.icon(IconName::Play))
+                .label(if doc.busy {
+                    "Building"
+                } else if doc.preview_paused {
+                    "Build & Resume"
+                } else {
+                    "Run"
+                })
                 .tooltip(if doc.preview_paused {
                     "Build and Resume (⌘R)"
                 } else {
@@ -1169,11 +1207,7 @@ fn footer(doc: &Workspace, cx: &App) -> impl IntoElement {
     } else if doc.busy {
         "Building"
     } else if doc.build_failed {
-        if doc.native_preview.is_some() {
-            "Build failed, showing last successful preview"
-        } else {
-            "Build failed"
-        }
+        "Build failed"
     } else if doc.preview_started
         && doc
             .attempted_preview
@@ -1241,7 +1275,7 @@ fn footer(doc: &Workspace, cx: &App) -> impl IntoElement {
                 .child(if status.is_empty() {
                     name.to_owned()
                 } else {
-                    format!("{name} · {status}")
+                    format!("{status} · {name}")
                 }),
         )
         .when_some(unsupported, |footer, list| {

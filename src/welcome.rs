@@ -37,7 +37,19 @@ pub struct Home {
 }
 
 impl Home {
+    fn quit(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(project) = &self.project {
+            project.update(cx, |project, cx| project.request_quit(window, cx));
+        } else {
+            window.remove_window();
+        }
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let home = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            home.update(cx, |home, cx| home.quit(window, cx)).is_err()
+        });
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         // Coming back from the App Store or Xcode: look again.
@@ -444,6 +456,7 @@ impl Render for Home {
                 .size_full()
                 .flex()
                 .flex_col()
+                .on_action(cx.listener(|home, _: &crate::Quit, window, cx| home.quit(window, cx)))
                 // The project draws the window title bar, so the notice goes below.
                 .child(div().flex_1().min_h_0().child(project.clone()))
                 .children(banner)
@@ -457,6 +470,7 @@ impl Render for Home {
             .bg(rgb(0x1b1c22))
             .text_color(rgb(0xe1e4ed))
             .text_size(px(13.))
+            .on_action(cx.listener(|home, _: &crate::Quit, window, cx| home.quit(window, cx)))
             .on_action(cx.listener(|this, _: &OpenFolder, window, cx| this.choose(window, cx)))
             .on_action(cx.listener(|_, _: &CloseProject, _, _| {}))
             .child(

@@ -8,6 +8,7 @@ mod xcodeproj;
 mod project_editor;
 mod signing_teams;
 mod panes;
+mod save;
 mod preview_session;
 mod schemes;
 mod preview;
@@ -101,6 +102,7 @@ struct Workspace {
 }
 
 pub enum DocumentEvent {
+    BuildFailed,
     /// The buffer changed or was saved; previews of other files may depend on it.
     Edited,
     /// Selectable mode picked a view; show its source.
@@ -462,35 +464,6 @@ impl Workspace {
         .detach();
     }
 
-    fn save(&mut self, cx: &mut Context<Self>) {
-        if self.read_only {
-            return;
-        }
-        let source = self.editor.read(cx).value().to_string();
-        let result = match fs::read_to_string(&self.path) {
-            Ok(current) if Some(&current) == self.saved.as_ref() => fs::write(&self.path, &source),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && self.saved.is_none() => {
-                use std::io::Write;
-                fs::File::create_new(&self.path).and_then(|mut f| f.write_all(source.as_bytes()))
-            }
-            _ => Err(std::io::Error::other(
-                "File changed on disk. Save cancelled.",
-            )),
-        };
-        self.save_error = match result {
-            Ok(()) => {
-                if let Some(lsp) = &self.lsp {
-                    lsp.save(&source);
-                }
-                self.saved = Some(source);
-                cx.emit(DocumentEvent::Edited);
-                None
-            }
-            Err(e) => Some(e.to_string()),
-        };
-        cx.notify();
-    }
-
     /// Restarts SourceKit-LSP when the target's files or flags changed on
     /// disk, for example after a Swift file was added to the project.
     pub(crate) fn refresh_build_settings(&mut self, cx: &mut Context<Self>) {
@@ -590,8 +563,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &SwiftSignature, window, cx| {
                 this.swift_lookup(Lookup::Signature, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &Save, _, cx| this.save(cx)))
-            .on_action(cx.listener(|this, _: &Run, _, cx| this.run(cx)))
+            .on_action(cx.listener(|this, _: &Save, window, cx| {
+                this.save(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &RestartSwift, _, cx| this.start_lsp(cx)))
             .on_action(
                 cx.listener(|this, _: &FormatSwift, window, cx| this.format_swift(window, cx)),
@@ -666,7 +640,6 @@ fn main() -> std::io::Result<()> {
             ]);
             navigator::bind_keys(cx);
             preview_session::refresh_devices(cx, |_| {});
-            cx.on_action(|_: &Quit, cx| cx.quit());
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit()

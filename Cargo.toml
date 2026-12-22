@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 gpui-kit = { version = "1", features = ["tree-sitter-swift"] }
+similar = "2"
 tempfile = "3"
 anyhow = "1"
 futures = "0.3"
