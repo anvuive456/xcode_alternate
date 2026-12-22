@@ -1,23 +1,9 @@
-// Shared by Alternate Xcode's helper processes: the JSON line protocol and
-// borderless panels that sit over a rectangle of the IDE window.
+// Shared by Alternate Xcode's helper processes: borderless panels that sit
+// over a rectangle of the IDE window. The JSON line protocol is in
+// protocol.swift.
 
 import AppKit
 import Foundation
-
-/// Events go to the original stdout; anything else printed goes to stderr.
-nonisolated(unsafe) private var eventOutput: FileHandle?
-
-func setUpEventOutput() {
-    eventOutput = FileHandle(fileDescriptor: dup(STDOUT_FILENO), closeOnDealloc: true)
-    dup2(STDERR_FILENO, STDOUT_FILENO)
-    setvbuf(stdout, nil, _IOLBF, 0)
-}
-
-func send(_ event: [String: Any]) {
-    guard var data = try? JSONSerialization.data(withJSONObject: event) else { return }
-    data.append(0x0A)
-    eventOutput?.write(data)
-}
 
 final class PreviewPanel: NSPanel {
     override var canBecomeKey: Bool { true }
@@ -39,7 +25,9 @@ final class PreviewPanel: NSPanel {
 @MainActor
 final class OverlayController {
     var ideWindow: CGWindowID = 0
-    private(set) var panels: [Int: PreviewPanel] = [:]
+    private(set) var panels: [Int: NSWindow] = [:]
+    /// How long a new panel stays invisible after layout, so it has drawn.
+    var revealDelay = 0.03
     /// Rectangles in IDE window coordinates (top-left origin, points).
     private var rects: [Int: CGRect] = [:]
     private var revealed: Set<Int> = []
@@ -53,25 +41,41 @@ final class OverlayController {
 
     /// Returns the panel for `slot`, creating it with `content` as its content view.
     func panel(_ slot: Int, content: () -> NSView) -> PreviewPanel {
-        if let panel = panels[slot] { return panel }
+        if let panel = panels[slot] as? PreviewPanel { return panel }
         let panel = PreviewPanel(
             contentRect: NSRect(x: 0, y: 0, width: 10, height: 10),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = false
+        panel.contentView = content()
+        configure(panel)
+        panels[slot] = panel
+        return panel
+    }
+
+    /// Uses a window made elsewhere, such as one UIKit created for a scene,
+    /// as the panel of `slot`.
+    func adopt(_ slot: Int, window: NSWindow) {
+        guard panels[slot] !== window else { return }
+        panels[slot]?.orderOut(nil)
+        revealed.remove(slot)
+        window.styleMask = [.borderless]
+        window.ignoresMouseEvents = false
+        configure(window)
+        panels[slot] = window
+    }
+
+    private func configure(_ panel: NSWindow) {
         panel.hasShadow = false
         // Transparent so rounded screen corners show the IDE's device frame.
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
-        panel.becomesKeyOnlyIfNeeded = false
         panel.acceptsMouseMovedEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .transient]
-        panel.contentView = content()
         panel.level = ideActive ? .floating : .normal
         // Invisible until drawn, so a replacement never flashes empty.
         panel.alphaValue = 0
-        panels[slot] = panel
-        return panel
     }
 
     /// Positions `slot` over `rect` of IDE window `window`.
@@ -144,10 +148,10 @@ final class OverlayController {
         }
     }
 
-    private func reveal(_ slot: Int, _ panel: PreviewPanel) {
+    private func reveal(_ slot: Int, _ panel: NSWindow) {
         panel.contentView?.layoutSubtreeIfNeeded()
         panel.displayIfNeeded()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + revealDelay) {
             MainActor.assumeIsolated {
                 guard self.panels[slot] === panel else { return }
                 panel.displayIfNeeded()
@@ -208,19 +212,4 @@ final class OverlayController {
             MainActor.assumeIsolated { self.updateLevel() }
         }
     }
-}
-
-/// Reads JSON line commands from stdin on a background thread and delivers
-/// them on the main thread. Exits when the IDE closes the pipe.
-func readCommands(_ handle: @escaping @MainActor ([String: Any]) -> Void) {
-    let reader = Thread {
-        while let line = readLine(strippingNewline: true) {
-            guard let data = line.data(using: .utf8),
-                let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-            else { continue }
-            DispatchQueue.main.async { MainActor.assumeIsolated { handle(message) } }
-        }
-        exit(0)
-    }
-    reader.start()
 }

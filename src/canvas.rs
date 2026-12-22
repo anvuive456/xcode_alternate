@@ -486,14 +486,10 @@ fn ios_notice(document: &Entity<Workspace>, doc: &Workspace) -> Option<impl Into
         .target
         .as_ref()
         .is_some_and(|target| target.platform == crate::preview::target::Platform::Ios);
-    if !ios || doc.destination.is_simulator() {
+    if !ios || doc.destination.is_ios() {
         return None;
     }
-    let device = simulator::devices()
-        .into_iter()
-        .max_by_key(|device| device.booted)?;
     let doc = document.downgrade();
-    let label = format!("Run on {}", device.name);
     Some(
         div()
             .flex_none()
@@ -514,13 +510,11 @@ fn ios_notice(document: &Entity<Workspace>, doc: &Workspace) -> Option<impl Into
                 Button::new("run-on-simulator")
                     .xsmall()
                     .icon(IconName::Smartphone)
-                    .label(label)
+                    .label("Show as iOS")
                     .on_click(move |_, _, cx| {
-                        let destination = Destination::Simulator {
-                            udid: device.udid.clone(),
-                            name: device.name.clone(),
-                        };
-                        let _ = doc.update(cx, |doc, cx| doc.set_destination(destination, cx));
+                        let _ = doc.update(cx, |doc, cx| {
+                            doc.set_destination(Destination::IosCanvas, cx)
+                        });
                     }),
             ),
     )
@@ -565,12 +559,12 @@ fn canvas_toolbar(
             Button::new("preview-destination")
                 .ghost()
                 .xsmall()
-                .icon(if simulator {
+                .icon(if destination.is_ios() {
                     IconName::Smartphone
                 } else {
                     IconName::Laptop
                 })
-                .when(simulator, |button| button.label(destination.label()))
+                .when(destination.is_ios(), |button| button.label(destination.label()))
                 .tooltip(format!("Run Destination: {}", destination.label()))
                 .accessibility_label("Run Destination")
                 .dropdown_menu(move |menu, _, _| {
@@ -589,6 +583,9 @@ fn canvas_toolbar(
                             "My Mac (in IDE process)".into(),
                             Destination::MacInProcess,
                         ))
+                        .separator()
+                        .label("iOS")
+                        .item(item(Destination::IosCanvas.label(), Destination::IosCanvas))
                         .separator()
                         .label("iOS Simulator");
                     let devices = simulator::devices();

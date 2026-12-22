@@ -8,7 +8,7 @@ Người dùng chỉ cần cài **Xcode**. App dùng trình biên dịch Swift, 
 - Xcode chưa chấp nhận license hoặc chưa cài thành phần lần đầu: nút **Open Xcode** mở Xcode để hoàn tất;
 - Xcode được cài sau khi app đã mở: nút **Restart** khởi động lại app.
 
-App tự kiểm tra lại khi cửa sổ được kích hoạt lại, hoặc khi bấm **Check Again**. Preview trên iOS Simulator còn cần runtime iOS, tải trong Xcode → Settings → Components.
+App tự kiểm tra lại khi cửa sổ được kích hoạt lại, hoặc khi bấm **Check Again**. Preview iOS mặc định chạy ngay trong canvas và không cần runtime iOS. Preview trên iOS Simulator còn cần runtime iOS, tải trong Xcode → Settings → Components.
 
 - `cargo run` mở màn hình Welcome. Bấm **Open Project or Folder…** (⌘O) để chọn thư mục, `.xcodeproj`, `Package.swift` hoặc một file Swift. Danh sách **Recent Projects** bên phải mở lại project đã dùng, nút X trên mỗi dòng xoá project khỏi danh sách. Danh sách lưu ở `~/Library/Application Support/Alternate Xcode/recent-projects`.
 - **⌘⇧W** hoặc nút Close Project trên navigator đóng project và quay về màn hình Welcome. Nếu còn file chưa lưu, ứng dụng hỏi xác nhận.
@@ -31,23 +31,26 @@ Pane chỉ xuất hiện cho file Swift có `#Preview { ... }`. View SwiftUI ch�
 - **Reset State** tạo lại view từ bản build hiện tại, đưa `@State` về giá trị ban đầu.
 - **Đích chạy.** Nút đầu thanh canvas chọn nơi chạy preview:
   - **My Mac** (mặc định): preview chạy trong tiến trình phụ `AlternatePreviewHost`. Tiến trình này vẽ view trong một panel không viền nằm đúng vị trí canvas và đi theo cửa sổ IDE khi di chuyển. Nếu preview crash (force unwrap, index ngoài mảng…), canvas báo lý do, IDE vẫn chạy, và bấm Run (⌘R) để khởi động lại. Tiến trình phụ được build một lần rồi lưu trong `~/Library/Caches/Alternate Xcode`.
-  - **Target iOS mặc định chạy trên iOS Simulator** (ưu tiên iPhone đang boot), nên canvas hiện đúng giao diện iOS. Nếu bạn chọn My Mac, canvas mở khung iPhone 16 kèm dòng nhắc rằng preview đang dùng SwiftUI của macOS (Toggle hiện thành checkbox, không có thanh điều hướng iOS).
+  - **iOS (Canvas)** (mặc định cho target iOS): preview được biên dịch cho Mac Catalyst và chạy trong tiến trình phụ `AlternateCanvasHost`, một tiến trình Mac dùng UIKit. Canvas hiện giao diện iOS (thanh điều hướng, Toggle dạng công tắc, Form bo góc) mà không cần boot simulator hay tải runtime iOS. Kích thước, khung thiết bị, xoay, Variants, Light/Dark, chiều layout, Reset State và Selectable mode hoạt động như với My Mac. Khung iPhone dùng size class compact, khung iPad dùng regular. Preview crash không làm IDE thoát. Giới hạn: thiết bị báo là iPad (`UIDevice.current.userInterfaceIdiom == .pad`), bấm vào preview sẽ kích hoạt tiến trình phụ nên cửa sổ IDE tạm mất focus cho tới khi bạn bấm lại vào IDE, và chưa có Dynamic Type.
+  - **Tự chuyển sang Simulator.** Mã không biên dịch được cho Mac Catalyst (API có ghi `unavailable in Mac Catalyst`, framework chỉ có trên iOS như ActivityKit, hoặc framework nhị phân thiếu bản Catalyst) làm preview tự chuyển sang iPhone Simulator (ưu tiên máy đang boot) và build lại. Build Console ghi lý do. Lỗi thông thường trong mã không gây chuyển đích. Chọn lại iOS (Canvas) trong menu đích để thử lại.
+  - Nếu bạn chọn My Mac cho target iOS, canvas mở khung iPhone 16 kèm dòng nhắc rằng preview đang dùng SwiftUI của macOS (Toggle hiện thành checkbox, không có thanh điều hướng iOS) và nút **Show as iOS** để quay lại iOS (Canvas).
   - **My Mac (in IDE process)**: chạy view ngay trong IDE như trước, nhanh hơn một chút nhưng crash sẽ làm IDE thoát.
   - **iOS Simulator**: danh sách lấy từ `xcrun simctl`. Simulator chạy ẩn, không cần mở app Simulator. Màn hình thiết bị hiện ngay trong canvas, trong khung máy, như canvas của Xcode. Bấm, kéo và cuộn bằng trackpad được chuyển thành thao tác chạm. Sau khi bấm vào màn hình, phím gõ được gửi tới thiết bị; bấm lại vào editor để gõ code. Nút Sun/Moon và menu **Dynamic Type** áp dụng ngay qua `simctl ui`. Một app preview được cài lên simulator **một lần**. Mỗi lần sửa, preview được biên dịch thành dylib, chép vào thư mục dữ liệu của app, và app thay view gốc mà không khởi động lại: không chớp màn hình, khoảng 0,05 giây sau khi biên dịch xong. `@State` được đặt lại sau mỗi lần sửa. Swift không gỡ được dylib đã nạp, nên mỗi lần sửa app preview tốn thêm khoảng 0,4 MB bộ nhớ. Khi vượt 350 MB (khoảng 700 lần sửa), app tự khởi động lại một lần và chỉ nạp bản mới nhất. Tính năng này dùng framework riêng CoreSimulator và SimulatorKit, giống Xcode. **Open Simulator App** mở app Simulator nếu cần nút Home hoặc xoay máy.
 - **Selectable mode.** Bật nút Scan rồi bấm vào một view trong canvas. View được viền xanh, editor mở file và đặt con trỏ tại chuỗi tạo ra view đó, ví dụ `Text("Desk Notes")`. Cách tìm dựa vào nhãn accessibility của view, nên view không có chữ hay nhãn sẽ không tìm được.
 - **Biên dịch nhanh.** Các file khác của target được biên dịch một lần thành module (`-enable-testing`, preview dùng qua `@testable import`) và cache trong `~/Library/Caches/Alternate Xcode/modules`. Mỗi lần sửa chỉ biên dịch lại file đang xem. Với target 40 file, mỗi lần sửa giảm từ khoảng 6,2 giây xuống 0,3 giây. Module chỉ build lại khi các file khác thay đổi. Kiểu khai báo trong file đang sửa che kiểu trùng tên trong module, nên preview luôn dùng code mới nhất. Nếu không build được bằng module, app tự biên dịch tất cả cùng lúc như trước.
 - **Build theo target.** Preview đọc target thật:
   - Project Xcode: đọc `project.pbxproj`, gồm group thường và folder đồng bộ của Xcode 16 (có tính membership exceptions). Từ đó lấy file nguồn, resource, `SDKROOT`, deployment target, `SWIFT_VERSION`, `SWIFT_ACTIVE_COMPILATION_CONDITIONS` và `OTHER_SWIFT_FLAGS`.
-  - Swift package: đọc `swift package dump-package`. Nếu target có dependency hoặc resource, app chạy `swift build --target` một lần để build dependency, rồi import và link chúng vào preview. `Bundle.module` dùng được. Dependency chỉ build lại khi file ngoài target thay đổi.
+  - Dependency của project Xcode: Swift package gắn vào project (từ Git hoặc thư mục nội bộ) được build bằng SwiftPM qua một package sinh tự động trong `~/Library/Caches/Alternate Xcode/packages`, theo các phiên bản Xcode đã chốt trong `Package.resolved` nếu có. Target khác của cùng project mà target phụ thuộc, ví dụ framework, được biên dịch thành module riêng theo tên của nó. Cả hai chạy được trên My Mac, iOS (Canvas) và Simulator, và resource của package (`Bundle.module`) dùng được. Lần build đầu cần mạng để tải package từ Git và có thể mất vài phút; các lần sau chỉ build lại khi package nội bộ hoặc file của target phụ thuộc thay đổi.
+  - Swift package: đọc `swift package dump-package`. Nếu target có dependency hoặc resource, app chạy `swift build --target` một lần để build dependency, rồi import và link chúng vào preview. `Bundle.module` dùng được. Package chỉ khai báo iOS trong `platforms` được coi là target iOS và mặc định chạy trên iOS (Canvas); dependency khi đó được build cho Mac Catalyst (`swift build --triple …-macabi`). Dependency chỉ build lại khi file ngoài target thay đổi.
   - Không có project: dùng các file Swift trong thư mục chứa file.
 
   Thay đổi chưa lưu ở các tab khác được dùng khi build. `@main` và `#Preview` của file khác được bỏ qua. Sửa file khác trong cùng target cũng làm preview build lại. Nếu file khác không build được cho đích đang chọn, preview thử lại với riêng file đang xem.
-- **Resource.** Asset catalog được biên dịch bằng `actool`, các resource khác được chép vào bundle của tiến trình phụ hoặc app iOS, nên `Image("Logo")` và `Color("Brand")` dùng được. Chế độ in IDE process không có resource.
+- **Resource.** Asset catalog được biên dịch bằng `actool`, các resource khác được chép vào bundle của tiến trình phụ (My Mac và iOS (Canvas)) hoặc app iOS, nên `Image("Logo")` và `Color("Brand")` dùng được. Chế độ in IDE process không có resource.
 - **Build Console.** Console mặc định ẩn và tự mở khi build lỗi. Bấm dòng lỗi dạng `File.swift:12:5: error:` để mở file và đặt con trỏ tại vị trí đó. Nội dung `print()` của preview chạy trong tiến trình phụ cũng hiện ở đây.
 
-Hiện chưa có: `PreviewModifier` qua `traits: .modifier(...)` (SwiftUI không có API công khai để áp dụng modifier ngoài Xcode), thiết bị iOS thật (cần ký bằng tài khoản developer), preview iOS cho package target có dependency hoặc resource.
+Hiện chưa có: `PreviewModifier` qua `traits: .modifier(...)` (SwiftUI không có API công khai để áp dụng modifier ngoài Xcode), thiết bị iOS thật (cần ký bằng tài khoản developer), binary target (`.xcframework`) của package, mã Objective-C và resource của framework target phụ thuộc, target phụ thuộc nằm ở project khác trong workspace, và `xcconfig`.
 
-Chạy `cargo test` để kiểm tra nhận diện `#Preview`, đọc target, build cho macOS, tiến trình phụ (gồm crash có chủ ý), build app iOS và package có dependency. `cargo test -- --ignored` thêm một bài kiểm tra boot simulator thật, cài và mở preview.
+Chạy `cargo test` để kiểm tra nhận diện `#Preview`, đọc target, build cho macOS, tiến trình phụ (gồm crash có chủ ý), build và khởi động host iOS (Canvas), build app iOS và package có dependency. `cargo test -- --ignored` thêm một bài kiểm tra boot simulator thật, cài và mở preview.
 
 ## Project SwiftUI mẫu
 
@@ -56,9 +59,9 @@ Chạy `cargo test` để kiểm tra nhận diện `#Preview`, đọc target, bu
 | macOS | [Desk Notes](examples/macOS/DeskNotes.xcodeproj) | `cargo run -- examples/macOS` |
 | iOS | [Pocket Tasks](examples/iOS/PocketTasks.xcodeproj) | `cargo run -- examples/iOS` |
 
-Mỗi project có target ứng dụng, scheme dùng chung, file `@main` và `ContentView.swift`. Mở file `.xcodeproj` rồi chọn **My Mac** cho Desk Notes hoặc một **iPhone Simulator** cho Pocket Tasks. Các file `project.yml` dùng để tạo lại project bằng XcodeGen.
+Mỗi project có target ứng dụng, scheme dùng chung, file `@main` và `ContentView.swift`. Mở file `.xcodeproj` rồi chọn **My Mac** cho Desk Notes; Pocket Tasks mặc định dùng **iOS (Canvas)**, hoặc chọn một **iPhone Simulator**. Các file `project.yml` dùng để tạo lại project bằng XcodeGen.
 
-Trong Alternate Xcode, chọn `ContentView.swift` rồi bấm **⌘R** để chạy `#Preview` tương tác trên macOS. Để kiểm tra Pocket Tasks với SDK iOS và iPhone Simulator, dùng scheme **PocketTasks** trong Xcode.
+Trong Alternate Xcode, chọn `ContentView.swift` rồi bấm **⌘R** để chạy `#Preview` tương tác. Để kiểm tra Pocket Tasks với SDK iOS và iPhone Simulator, dùng scheme **PocketTasks** trong Xcode.
 
 ## Bố cục workspace
 
@@ -120,6 +123,7 @@ Kiểm tra toolchain bằng `xcrun --find sourcekit-lsp`. Editor tự khởi đ�
 
 - **Swift package, build server, compilation database:** root là thư mục gần nhất có `Package.swift`, cấu hình build server hoặc compilation database. SourceKit-LSP tự đọc các cấu hình này.
 - **Project Xcode:** SourceKit-LSP không đọc được `.xcodeproj`. Editor lấy target của file từ `project.pbxproj` (danh sách file, SDK, deployment target, `SWIFT_VERSION`, compilation conditions) rồi sinh `compile_commands.json` trong `~/Library/Caches/Alternate Xcode/sourcekit`. Nhờ vậy kiểu khai báo ở file khác cùng target được nhận ra và F12 mở được file đó. Project không bị ghi thêm file nào. Thanh trạng thái hiện target đang dùng, ví dụ `SourceKit-LSP · Xcode target PocketTasks (iOS)`.
+- **Dependency:** nếu target có Swift package hoặc phụ thuộc target khác của project, editor build chúng ở nền sau khi mở file (cho Simulator với target iOS), rồi tự khởi động lại SourceKit-LSP để `import` và completion của các module đó hoạt động. Nếu build lỗi, thanh trạng thái báo và Build Console của preview có chi tiết.
 - **Thư mục không có project:** các file Swift trong cùng thư mục được xem là một module.
 - **Thêm file mới vào target:** khi quay lại cửa sổ app hoặc bấm Refresh Files, SourceKit-LSP của các tab Swift tự khởi động lại nếu danh sách file hoặc cờ biên dịch của target đã đổi, gồm cả file thêm vào folder đồng bộ Xcode 16. File Swift nằm trong thư mục của một target nhưng chưa được project liệt kê cũng được biên dịch cùng target đó. Bấm ⌘⇧L nếu muốn khởi động lại ngay.
 

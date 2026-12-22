@@ -34,6 +34,20 @@ pub struct PackageBuild {
     pub excluded: Vec<String>,
 }
 
+/// Swift packages an Xcode target links, written as the lines of a package
+/// manifest. SwiftPM builds them before the preview compiles.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct XcodePackages {
+    /// Package dependencies, such as `.package(path: "/Kit")`.
+    pub packages: Vec<String>,
+    /// Product dependencies, such as `.product(name: "Kit", package: "Kit")`.
+    pub products: Vec<String>,
+    /// Folders of local packages, watched for edits.
+    pub local: Vec<PathBuf>,
+    /// The versions Xcode resolved, when it has.
+    pub resolved: Option<PathBuf>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
     pub name: String,
@@ -47,6 +61,21 @@ pub struct Target {
     /// Deployment target such as `17.0`.
     pub deployment: Option<String>,
     pub package: Option<PackageBuild>,
+    /// The name other targets import this one by.
+    pub module_name: String,
+    /// Swift packages of an Xcode target.
+    pub packages: Option<XcodePackages>,
+    /// Targets of the same project this one depends on, such as a framework.
+    pub modules: Vec<Target>,
+}
+
+/// A target or product name as a Swift module name.
+pub fn module_name(name: &str) -> String {
+    let name = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect::<String>();
+    if name.is_empty() { "App".into() } else { name }
 }
 
 impl Target {
@@ -109,11 +138,15 @@ pub fn folder_target(file: &Path) -> Target {
     if !sources.iter().any(|source| source == file) && file.is_absolute() {
         sources.push(file.to_path_buf());
     }
+    let name = directory
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Preview".into());
     Target {
-        name: directory
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Preview".into()),
+        module_name: module_name(&name),
+        packages: None,
+        modules: Vec::new(),
+        name,
         kind: Kind::Folder,
         platform: Platform::Mac,
         directory,
@@ -474,7 +507,52 @@ fn xcode_targets(project: &Path, watched: &mut Vec<PathBuf>) -> Option<Vec<Targe
     };
     let project_settings = settings_of(project_object.str("buildConfigurationList"));
 
+    // Package references by id: the manifest line, the name products refer to
+    // the package by, and the folder when it is a local package.
+    let mut references: HashMap<&str, (String, String, Option<PathBuf>)> = HashMap::new();
+    for id in project_object.list("packageReferences") {
+        let Some(reference) = object(id) else {
+            continue;
+        };
+        if let Some(path) = reference.str("relativePath") {
+            let folder = root.join(path);
+            let folder = folder.canonicalize().unwrap_or(folder);
+            let identity = folder
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let line = format!(".package(path: {:?})", folder.to_string_lossy());
+            references.insert(id, (line, identity, Some(folder)));
+        } else if let Some(url) = reference.str("repositoryURL") {
+            let requirement = reference.get("requirement");
+            let value = |key: &str| requirement.and_then(|r| r.str(key)).unwrap_or_default();
+            let version = match value("kind") {
+                "upToNextMinorVersion" => format!(".upToNextMinor(from: {:?})", value("minimumVersion")),
+                "exactVersion" => format!("exact: {:?}", value("version")),
+                "versionRange" => {
+                    format!("{:?}..<{:?}", value("minimumVersion"), value("maximumVersion"))
+                }
+                "branch" => format!("branch: {:?}", value("branch")),
+                "revision" => format!("revision: {:?}", value("revision")),
+                _ => format!("from: {:?}", value("minimumVersion")),
+            };
+            let identity = url
+                .trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches(".git")
+                .to_owned();
+            references.insert(id, (format!(".package(url: {url:?}, {version})"), identity, None));
+        }
+    }
+    let bundle_resolved = project.join("project.xcworkspace/xcshareddata/swiftpm/Package.resolved");
+    let resolved = bundle_resolved.is_file().then_some(bundle_resolved);
+
     let mut targets = Vec::new();
+    // Ids of the targets each kept target depends on, in the same order.
+    let mut ids = Vec::new();
+    let mut dependencies: Vec<Vec<String>> = Vec::new();
     for id in project_object.list("targets") {
         let Some(target) = object(id) else {
             continue;
@@ -594,7 +672,54 @@ fn xcode_targets(project: &Path, watched: &mut Vec<PathBuf>) -> Option<Vec<Targe
         .into_iter()
         .next();
         let directory = common_directory(&sources).unwrap_or_else(|| root.clone());
+        let mut packages = XcodePackages {
+            resolved: resolved.clone(),
+            ..Default::default()
+        };
+        for product in target.list("packageProductDependencies").into_iter().filter_map(object) {
+            let Some(product_name) = product.str("productName") else {
+                continue;
+            };
+            // Xcode leaves the package out for local ones; find it by its manifest.
+            let reference = product.str("package").and_then(|id| references.get(id)).or_else(|| {
+                references.values().find(|(_, _, folder)| {
+                    folder.as_ref().is_some_and(|folder| {
+                        fs::read_to_string(folder.join("Package.swift"))
+                            .is_ok_and(|manifest| manifest.contains(&format!("{product_name:?}")))
+                    })
+                })
+            });
+            let Some((line, identity, folder)) = reference else {
+                continue;
+            };
+            if !packages.packages.contains(line) {
+                packages.packages.push(line.clone());
+                packages.local.extend(folder.clone());
+            }
+            packages
+                .products
+                .push(format!(".product(name: {product_name:?}, package: {identity:?})"));
+        }
+        let named = |key: &str| {
+            setting(key).into_iter().next().filter(|value| !value.contains('$'))
+        };
+        let module = named("PRODUCT_MODULE_NAME")
+            .or_else(|| named("PRODUCT_NAME"))
+            .unwrap_or_else(|| name.clone());
+        ids.push(id.to_owned());
+        dependencies.push(
+            target
+                .list("dependencies")
+                .into_iter()
+                .filter_map(object)
+                .filter_map(|dependency| dependency.str("target"))
+                .map(str::to_owned)
+                .collect(),
+        );
         targets.push(Target {
+            module_name: module_name(&module),
+            packages: (!packages.products.is_empty()).then_some(packages),
+            modules: Vec::new(),
             name,
             kind: Kind::Xcode,
             platform,
@@ -606,7 +731,30 @@ fn xcode_targets(project: &Path, watched: &mut Vec<PathBuf>) -> Option<Vec<Targe
             package: None,
         });
     }
-    Some(targets)
+    // Attach dependency targets. The depth limit ends dependency cycles.
+    fn with_modules(
+        index: usize,
+        targets: &[Target],
+        ids: &[String],
+        dependencies: &[Vec<String>],
+        depth: usize,
+    ) -> Target {
+        let mut target = targets[index].clone();
+        if depth < 8 {
+            target.modules = dependencies[index]
+                .iter()
+                .filter_map(|id| ids.iter().position(|other| other == id))
+                .filter(|other| *other != index && !targets[*other].sources.is_empty())
+                .map(|other| with_modules(other, targets, ids, dependencies, depth + 1))
+                .collect();
+        }
+        target
+    }
+    Some(
+        (0..targets.len())
+            .map(|index| with_modules(index, &targets, &ids, &dependencies, 0))
+            .collect(),
+    )
 }
 
 fn common_directory(paths: &[PathBuf]) -> Option<PathBuf> {
@@ -669,6 +817,18 @@ pub fn package_target_from(
             .map(|folder| root.join(folder).join(name))
             .find(|path| path.is_dir())
     };
+    // A package that names iOS but not macOS is an iOS package.
+    let minimum = |platform: &str| {
+        manifest["platforms"].as_array().into_iter().flatten().find_map(|entry| {
+            (entry["platformName"] == platform)
+                .then(|| entry["version"].as_str().map(str::to_owned))
+                .flatten()
+        })
+    };
+    let (platform, deployment) = match (minimum("ios"), minimum("macos")) {
+        (Some(ios), None) => (Platform::Ios, Some(ios)),
+        (_, mac) => (Platform::Mac, mac),
+    };
     let excluded = targets
         .iter()
         .filter(|target| target["type"] != "regular")
@@ -711,14 +871,17 @@ pub fn package_target_from(
             excluded: excluded.clone(),
         });
         return Some(Target {
+            module_name: module_name(&name),
+            packages: None,
+            modules: Vec::new(),
             name,
             kind: Kind::Package,
-            platform: Platform::Mac,
+            platform,
             directory,
             sources,
             resources,
             swift_flags: Vec::new(),
-            deployment: None,
+            deployment: deployment.clone(),
             package,
         });
     }
