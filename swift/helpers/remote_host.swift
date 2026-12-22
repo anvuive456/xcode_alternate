@@ -35,6 +35,12 @@ struct Placement: Equatable {
     var statusBar = false, homeIndicator = false
 }
 
+// The host draws before OverlayController sizes the panel. Keep the origin
+// at the top left even when its content view still has the initial 10pt frame.
+final class PreviewSurface: NSView {
+    override var isFlipped: Bool { true }
+}
+
 @MainActor
 final class Host {
     let create: Create, show: Show, destroy: Destroy, fitting: Fitting, selectMode: SelectMode
@@ -81,7 +87,7 @@ final class Host {
                 statusBar: flag("status"), homeIndicator: flag("home"))
             let changed = placements[slot] != placement || views[slot] == nil
             placements[slot] = placement
-            let panel = overlay.panel(slot) { NSView() }
+            let panel = overlay.panel(slot) { PreviewSurface() }
             if changed { draw(slot, in: panel) }
             overlay.place(
                 slot, window: CGWindowID(number("window")),
@@ -95,7 +101,7 @@ final class Host {
             views = [:]
             overlay.removePanels()
             for slot in overlay.placedSlots {
-                let panel = overlay.panel(slot) { NSView() }
+                let panel = overlay.panel(slot) { PreviewSurface() }
                 draw(slot, in: panel)
                 overlay.layout(slot, order: true)
             }
