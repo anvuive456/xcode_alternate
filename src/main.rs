@@ -15,6 +15,7 @@ mod preview;
 use navigator::Project;
 mod swift_commands;
 mod swift_lsp;
+mod update;
 mod swift_wrap;
 mod welcome;
 mod xcode_setup;
@@ -667,6 +668,7 @@ fn main() -> std::io::Result<()> {
             ]);
             navigator::bind_keys(cx);
             preview_session::refresh_devices(cx, |_| {});
+            update::init(cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit()

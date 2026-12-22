@@ -871,6 +871,7 @@ impl Project {
                         )
                     }),
             )
+            .children(crate::update::button(cx))
     }
 
     fn navigator_button(&self, cx: &Context<Self>) -> Button {

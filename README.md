@@ -52,6 +52,17 @@ Hiện chưa có: `PreviewModifier` qua `traits: .modifier(...)` (SwiftUI không
 
 Chạy `cargo test` để kiểm tra nhận diện `#Preview`, đọc target, build cho macOS, tiến trình phụ (gồm crash có chủ ý), build và khởi động host iOS (Canvas), build app iOS và package có dependency. `cargo test -- --ignored` thêm một bài kiểm tra boot simulator thật, cài và mở preview.
 
+## Cập nhật
+
+App tự kiểm tra bản phát hành mới trên GitHub khi mở và mỗi 6 giờ sau đó. Khi có bản mới hơn, nút **Update** hiện ở góc phải thanh tiêu đề, ở cả màn hình Welcome lẫn cửa sổ project.
+
+- Bấm **Update**: app tải `Alternate-Xcode-macOS.dmg` của bản mới, đối chiếu với SHA-256 công bố kèm bản phát hành, kiểm tra chữ ký rồi thay bundle đang chạy. Trong lúc đó nút hiện **Updating…**.
+- Khi xong, nút đổi thành **Restart to Update**. Bấm để thoát và mở lại bằng bản mới; nếu còn file chưa lưu, app hỏi như khi thoát bình thường. Nếu bạn chưa khởi động lại, bản mới sẽ chạy ở lần mở sau.
+- Nếu cập nhật lỗi (mất mạng, checksum không khớp, thư mục chứa app không ghi được), app giữ nguyên bản hiện tại, tooltip của nút ghi lý do và bấm nút sẽ mở trang tải.
+- Bản chạy bằng `cargo run` không nằm trong bundle `.app`, nên nút chỉ mở trang tải.
+
+Việc kiểm tra chỉ gửi một yêu cầu tới API công khai của GitHub, không kèm thông tin nào về máy hay project. Bản nháp và bản prerelease được bỏ qua. Để thử luồng cập nhật, đặt `ALTERNATE_XCODE_VERSION=0.0.1` khi mở app để nó coi bản hiện có là mới hơn.
+
 ## Project SwiftUI mẫu
 
 | Platform | Project | Mở thư mục trong Alternate Xcode |
