@@ -185,6 +185,9 @@ impl Workspace {
                         declaration.unsupported.join(", ")
                     ));
                 }
+                if this.build_failed {
+                    cx.emit(DocumentEvent::BuildFailed);
+                }
                 this.build_output = output.into();
                 cx.notify();
             });

@@ -13,7 +13,7 @@ App tự kiểm tra lại khi cửa sổ được kích hoạt lại, hoặc khi
 - `cargo run` mở màn hình Welcome. Bấm **Open Project or Folder…** (⌘O) để chọn thư mục, `.xcodeproj`, `Package.swift` hoặc một file Swift. Danh sách **Recent Projects** bên phải mở lại project đã dùng, nút X trên mỗi dòng xoá project khỏi danh sách. Danh sách lưu ở `~/Library/Application Support/Alternate Xcode/recent-projects`.
 - **⌘⇧W** hoặc nút Close Project trên navigator đóng project và quay về màn hình Welcome. Nếu còn file chưa lưu, ứng dụng hỏi xác nhận.
 - `cargo run -- /path/to/project` hoặc `cargo run -- /path/to/View.swift` bỏ qua màn hình Welcome và mở thẳng. Nếu file có `#Preview`, bấm **⌘R** để chạy preview.
-- **⌘S** lưu vào file đang mở. Hãy lưu trước khi đóng vì chưa có hộp thoại nhắc lưu.
+- **⌘S** lưu vào file đang mở. Khi đóng tab, đổi project hoặc thoát bằng **⌘Q**, app hỏi lưu các thay đổi. Nếu file đã thay đổi trên đĩa, chọn **Compare** để xem khác biệt hoặc **Save a Copy…** để lưu vào file mới.
 - **⌘R** biên dịch nội dung hiện tại của file có `#Preview` trong thư mục tạm.
 
 Chỉ chạy mã Swift bạn tin cậy. Mặc định preview chạy trong tiến trình phụ, nên crash không làm IDE thoát, nhưng tiến trình đó chưa có sandbox và có cùng quyền với tài khoản của bạn.
@@ -27,7 +27,7 @@ Pane chỉ xuất hiện cho file Swift có `#Preview { ... }`. View SwiftUI ch�
 - **Khung thiết bị.** Preset iPhone, iPad và cửa sổ Mac hiển thị trong khung máy. iPhone có viền, màn hình bo góc, Dynamic Island, thanh trạng thái 9:41 và thanh Home. iPhone SE có nút Home. iPad có viền và góc bo. Cửa sổ Mac có thanh tiêu đề với ba nút. Preview nhận safe area của thiết bị, nên nội dung tránh Dynamic Island và thanh Home như trên máy thật, và `ignoresSafeArea()` vẫn hoạt động. Khi xoay ngang, safe area chuyển sang hai bên. Bỏ chọn **Show Device Frame** trong menu kích thước để chỉ xem màn hình.
 - **Preview traits.** Áp dụng `.defaultLayout`, `.sizeThatFitsLayout` và `.fixedLayout(width:height:)`. Trait khác như orientation hoặc `.modifier(...)` không bị bỏ qua im lặng: footer hiện biểu tượng cảnh báo và Build Console liệt kê trait chưa áp dụng.
 - **Variants và cài đặt.** Nút lưới hiển thị song song biến thể Light/Dark hoặc Left-to-Right/Right-to-Left. Mỗi biến thể tương tác riêng. Hai nút Sun/Moon và Languages đổi color scheme và chiều layout mà không mất `@State`.
-- **Ghim.** Nút Pin giữ canvas ở file hiện tại khi bạn chuyển sang file khác.
+- **Ghim.** Nút Pin giữ canvas ở file hiện tại khi bạn chuyển sang file khác. Tên file ghim hiện trên thanh canvas. **⌘R** và **Run** cùng chạy preview của file đó.
 - **Reset State** tạo lại view từ bản build hiện tại, đưa `@State` về giá trị ban đầu.
 - **Đích chạy.** Nút đầu thanh canvas chọn nơi chạy preview:
   - **My Mac** (mặc định): preview chạy trong tiến trình phụ `AlternatePreviewHost`. Tiến trình này vẽ view trong một panel không viền nằm đúng vị trí canvas và đi theo cửa sổ IDE khi di chuyển. Nếu preview crash (force unwrap, index ngoài mảng…), canvas báo lý do, IDE vẫn chạy, và bấm Run (⌘R) để khởi động lại. Tiến trình phụ được build một lần rồi lưu trong `~/Library/Caches/Alternate Xcode`.
@@ -43,7 +43,7 @@ Pane chỉ xuất hiện cho file Swift có `#Preview { ... }`. View SwiftUI ch�
 
   Thay đổi chưa lưu ở các tab khác được dùng khi build. `@main` và `#Preview` của file khác được bỏ qua. Sửa file khác trong cùng target cũng làm preview build lại. Nếu file khác không build được cho đích đang chọn, preview thử lại với riêng file đang xem.
 - **Resource.** Asset catalog được biên dịch bằng `actool`, các resource khác được chép vào bundle của tiến trình phụ hoặc app iOS, nên `Image("Logo")` và `Color("Brand")` dùng được. Chế độ in IDE process không có resource.
-- **Build Console.** Bấm dòng lỗi dạng `File.swift:12:5: error:` để mở file và đặt con trỏ tại vị trí đó. Nội dung `print()` của preview chạy trong tiến trình phụ cũng hiện ở đây.
+- **Build Console.** Console mặc định ẩn và tự mở khi build lỗi. Bấm dòng lỗi dạng `File.swift:12:5: error:` để mở file và đặt con trỏ tại vị trí đó. Nội dung `print()` của preview chạy trong tiến trình phụ cũng hiện ở đây.
 
 Hiện chưa có: `PreviewModifier` qua `traits: .modifier(...)` (SwiftUI không có API công khai để áp dụng modifier ngoài Xcode), thiết bị iOS thật (cần ký bằng tài khoản developer), preview iOS cho package target có dependency hoặc resource.
 

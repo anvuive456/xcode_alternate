@@ -252,6 +252,7 @@ dependencies = [
  "roxmltree",
  "serde",
  "serde_json",
+ "similar",
  "tempfile",
  "tree-sitter",
  "tree-sitter-swift",

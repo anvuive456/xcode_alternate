@@ -186,7 +186,7 @@ impl Project {
             menu_open: false,
             dialog_watch: None,
             menu_reveal: None,
-            show_console: true,
+            show_console: false,
             columns: cx.new(|_| ResizableState::default()),
             rows: cx.new(|_| ResizableState::default()),
             error,
@@ -287,33 +287,75 @@ impl Project {
     }
 
     fn close_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirm_close(None, window, cx, |project, _, cx| project.finish_close(cx));
+    }
+
+    pub fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirm_close(None, window, cx, |_, window, _| window.remove_window());
+    }
+
+    fn confirm_close(
+        &mut self,
+        only: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        finish: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         let dirty = self
             .tabs
             .iter()
-            .filter(|tab| tab.document.read(cx).is_dirty(cx))
-            .count();
-        if dirty == 0 {
-            self.finish_close(cx);
+            .enumerate()
+            .filter(|(index, tab)| {
+                only.is_none_or(|i| i == *index) && tab.document.read(cx).is_dirty(cx)
+            })
+            .map(|(_, tab)| tab.document.clone())
+            .collect::<Vec<_>>();
+        if dirty.is_empty() {
+            finish(self, window, cx);
             return;
         }
-        let project = cx.weak_entity();
-        window.open_alert_dialog(cx, move |dialog, _, _| {
-            let project = project.clone();
-            dialog
-                .title("Close project without saving?")
-                .description(if dirty == 1 {
-                    "1 file has unsaved changes.".to_string()
-                } else {
-                    format!("{dirty} files have unsaved changes.")
-                })
-                .confirm()
-                .ok_text("Discard Changes")
-                .cancel_text("Keep Project Open")
-                .on_ok(move |_, _, cx| {
-                    let _ = project.update(cx, |project, cx| project.finish_close(cx));
-                    true
-                })
-        });
+        let names = dirty
+            .iter()
+            .map(|doc| doc.read(cx).file_name())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let save = if dirty.len() == 1 { "Save" } else { "Save All" };
+        self.set_menu_open(true, cx);
+        let choice = window.prompt(
+            PromptLevel::Warning,
+            "Save changes before closing?",
+            Some(&names),
+            &[
+                PromptButton::ok(save),
+                PromptButton::cancel("Cancel"),
+                PromptButton::new("Discard Changes"),
+            ],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let choice = choice.await;
+            let _ = this.update_in(cx, |project, window, cx| {
+                project.set_menu_open(false, cx);
+                match choice {
+                    Ok(0) => {
+                        for doc in dirty {
+                            if !doc.update(cx, |doc, cx| doc.save(window, cx)) {
+                                if let Some(i) =
+                                    project.tabs.iter().position(|tab| tab.document == doc)
+                                {
+                                    project.select_tab(i, window, cx);
+                                }
+                                return;
+                            }
+                        }
+                    }
+                    Ok(2) => {}
+                    _ => return,
+                }
+                finish(project, window, cx);
+            });
+        })
+        .detach();
     }
 
     fn finish_close(&mut self, cx: &mut Context<Self>) {
@@ -475,6 +517,12 @@ impl Project {
             &document,
             window,
             |this, edited, event: &DocumentEvent, window, cx| match event {
+                DocumentEvent::BuildFailed => {
+                    if this.preview_document().as_ref() == Some(edited) {
+                        this.show_console = true;
+                        cx.notify();
+                    }
+                }
                 DocumentEvent::Edited => this.document_edited(edited, cx),
                 DocumentEvent::Reveal { path, line, column } => {
                     this.open_location(path.clone(), *line, *column, window, cx)
@@ -723,30 +771,9 @@ impl Project {
                 && let Some(path) = paths.into_iter().next()
             {
                 let _ = this.update_in(cx, |this, window, cx| {
-                    if this
-                        .tabs
-                        .iter()
-                        .any(|tab| tab.document.read(cx).is_dirty(cx))
-                    {
-                        let project = cx.weak_entity();
-                        window.open_alert_dialog(cx, move |dialog, _, _| {
-                            let (project, path) = (project.clone(), path.clone());
-                            dialog
-                                .title("Open another project?")
-                                .description("The current project has unsaved files.")
-                                .confirm()
-                                .ok_text("Discard Changes")
-                                .cancel_text("Keep Project Open")
-                                .on_ok(move |_, _, cx| {
-                                    let _ = project.update(cx, |_, cx| {
-                                        cx.emit(ProjectEvent::OpenRequested(path.clone()))
-                                    });
-                                    true
-                                })
-                        });
-                    } else {
+                    this.confirm_close(None, window, cx, move |_, _, cx| {
                         cx.emit(ProjectEvent::OpenRequested(path));
-                    }
+                    });
                 });
             }
         })
@@ -757,30 +784,11 @@ impl Project {
         let Some(tab) = self.tabs.get(index) else {
             return;
         };
-        if !tab.document.read(cx).is_dirty(cx) {
-            self.remove_tab(index, window, cx);
-            return;
-        }
-
-        let path = tab.path.clone();
-        let project = cx.weak_entity();
-        window.open_alert_dialog(cx, move |dialog, _, _| {
-            let project = project.clone();
-            let path = path.clone();
-            dialog
-                .title("Close without saving?")
-                .description(display_name(&path))
-                .confirm()
-                .ok_text("Discard Changes")
-                .cancel_text("Keep Tab")
-                .on_ok(move |_, window, cx| {
-                    let _ = project.update(cx, |project, cx| {
-                        if let Some(index) = project.tabs.iter().position(|tab| tab.path == path) {
-                            project.remove_tab(index, window, cx);
-                        }
-                    });
-                    true
-                })
+        let document = tab.document.clone();
+        self.confirm_close(Some(index), window, cx, move |project, window, cx| {
+            if let Some(index) = project.tabs.iter().position(|tab| tab.document == document) {
+                project.remove_tab(index, window, cx);
+            }
         });
     }
 
@@ -829,17 +837,24 @@ impl Project {
                     .gap_2()
                     .pr_3()
                     .child(tree_icon(IconName::FolderCode, MUTED))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(
-                                self.xcode
-                                    .as_ref()
-                                    .map(|p| p.name.clone())
-                                    .unwrap_or_else(|| display_name(&self.root)),
-                            ),
+                    .when(
+                        self.xcode
+                            .as_ref()
+                            .is_none_or(|p| self.scheme.as_ref() != Some(&p.name)),
+                        |bar| {
+                            bar.child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(
+                                        self.xcode
+                                            .as_ref()
+                                            .map(|p| p.name.clone())
+                                            .unwrap_or_else(|| display_name(&self.root)),
+                                    ),
+                            )
+                        },
                     )
                     .when(self.xcode.is_some(), |bar| {
                         bar.child(
@@ -1315,8 +1330,8 @@ impl Project {
                             .icon(IconName::Save)
                             .tooltip("Save File (⌘S)")
                             .accessibility_label("Save File")
-                            .on_click(move |_, _, cx| {
-                                let _ = save.update(cx, |doc, cx| doc.save(cx));
+                            .on_click(move |_, window, cx| {
+                                let _ = save.update(cx, |doc, cx| doc.save(window, cx));
                             }),
                     )
                 });
@@ -1504,6 +1519,17 @@ impl Render for Project {
             .on_action(
                 cx.listener(|this, _: &CloseProject, window, cx| this.close_project(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &crate::Run, _, cx| {
+                if let Some(document) = this
+                    .preview_document()
+                    .filter(|doc| doc.read(cx).can_preview())
+                {
+                    this.show_preview = true;
+                    cx.notify();
+                    // run() reads other unsaved buffers from this project.
+                    cx.defer(move |cx| document.update(cx, |doc, cx| doc.run(cx)));
+                }
+            }))
             .on_action(cx.listener(|this, _: &EditScheme, window, cx| this.edit_scheme(window, cx)))
             .on_action(cx.listener(|this, _: &NewScheme, window, cx| this.new_scheme(window, cx)))
             .on_action(
