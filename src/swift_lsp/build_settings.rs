@@ -17,11 +17,15 @@ use std::{
 };
 
 /// The workspace root to open and extra `sourcekit-lsp` arguments.
+#[derive(PartialEq)]
 pub struct Settings {
     pub root: PathBuf,
     pub arguments: Vec<String>,
     /// Shown in the status bar, e.g. "Xcode target PocketTasks (iOS)".
     pub description: Option<String>,
+    /// The compiler arguments written for the target. SourceKit-LSP reads
+    /// them once, so a session is out of date when they change.
+    pub compile: Vec<String>,
 }
 
 /// Settings for `file`, given the root SourceKit-LSP would pick by itself.
@@ -30,6 +34,7 @@ pub fn for_file(file: &Path, default_root: PathBuf, has_build_system: bool) -> S
         root: default_root.clone(),
         arguments: Vec::new(),
         description: None,
+        compile: Vec::new(),
     };
     if has_build_system {
         return plain;
@@ -47,7 +52,10 @@ pub fn for_file(file: &Path, default_root: PathBuf, has_build_system: bool) -> S
             .unwrap_or(default_root),
         _ => default_root,
     };
-    match write_database(&root, file, &target) {
+    let Some(compile) = sdk_path(target.platform).map(|sdk| arguments(file, &target, &sdk)) else {
+        return plain;
+    };
+    match write_database(&root, &target.name, &compile) {
         Some(database) => Settings {
             arguments: vec![
                 "--compilation-db-search-path".into(),
@@ -56,6 +64,7 @@ pub fn for_file(file: &Path, default_root: PathBuf, has_build_system: bool) -> S
             ],
             description: Some(target.describe()),
             root,
+            compile,
         },
         None => plain,
     }
@@ -113,17 +122,15 @@ pub fn arguments(file: &Path, target: &Target, sdk: &str) -> Vec<String> {
     arguments
 }
 
-fn write_database(root: &Path, file: &Path, target: &Target) -> Option<PathBuf> {
+fn write_database(root: &Path, target: &str, arguments: &[String]) -> Option<PathBuf> {
     use std::hash::{DefaultHasher, Hash, Hasher};
-    let sdk = sdk_path(target.platform)?;
-    let arguments = arguments(file, target, &sdk);
     let entries = arguments
         .iter()
         .skip_while(|argument| !argument.ends_with(".swift"))
         .map(|source| json!({"directory": root, "file": source, "arguments": arguments}))
         .collect::<Vec<_>>();
     let mut hasher = DefaultHasher::new();
-    (root, &target.name).hash(&mut hasher);
+    (root, target).hash(&mut hasher);
     let directory = PathBuf::from(std::env::var_os("HOME")?)
         .join("Library/Caches/Alternate Xcode/sourcekit")
         .join(format!("{:016x}", hasher.finish()));
@@ -187,6 +194,36 @@ mod tests {
             PathBuf::from("../../x/y")
         );
         assert_eq!(relative_path(Path::new("/a"), Path::new("/a/b")), PathBuf::from("b"));
+    }
+
+    #[test]
+    fn settings_change_when_a_file_joins_the_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let app = root.join("App");
+        fs::create_dir_all(&app).unwrap();
+        let view = app.join("Home.swift");
+        fs::write(&view, "").unwrap();
+        let project = root.join("App.xcodeproj");
+        fs::create_dir(&project).unwrap();
+        fs::write(
+            project.join("project.pbxproj"),
+            r#"{ objects = {
+  P = { isa = PBXProject; mainGroup = G; targets = ( T ); };
+  G = { isa = PBXGroup; children = ( S ); sourceTree = "<group>"; };
+  S = { isa = PBXFileSystemSynchronizedRootGroup; path = App; sourceTree = "<group>"; };
+  T = { isa = PBXNativeTarget; name = App; fileSystemSynchronizedGroups = ( S ); buildPhases = ( ); };
+}; rootObject = P; }"#,
+        )
+        .unwrap();
+        let before = for_file(&view, app.clone(), false);
+        assert!(before == for_file(&view, app.clone(), false));
+
+        let model = app.join("HomeViewModel.swift");
+        fs::write(&model, "").unwrap();
+        let after = for_file(&view, app, false);
+        assert!(before != after);
+        assert!(after.compile.contains(&model.to_string_lossy().into_owned()));
     }
 
     #[test]

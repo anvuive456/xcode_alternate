@@ -27,8 +27,16 @@ pub struct Session {
     document: RefCell<(i32, String)>,
     pub capabilities: Value,
     diagnostics: RefCell<Vec<Diagnostic>>,
-    /// The target whose settings were given to SourceKit-LSP, if generated.
-    pub build_description: Option<String>,
+    /// The build settings SourceKit-LSP was started with.
+    pub settings: build_settings::Settings,
+}
+
+/// The build settings a session for `path` starts with. Reads the project
+/// from disk, so call it off the main thread.
+pub fn settings(path: &Path) -> build_settings::Settings {
+    let detected = build_system_root(path);
+    let root = detected.clone().unwrap_or_else(|| workspace_root(path));
+    build_settings::for_file(path, root, detected.is_some())
 }
 
 pub fn workspace_root(path: &Path) -> PathBuf {
@@ -69,13 +77,7 @@ impl Session {
         let uri = file_uri(&path)?;
         let settings = {
             let path = path.clone();
-            executor
-                .spawn(async move {
-                    let detected = build_system_root(&path);
-                    let root = detected.clone().unwrap_or_else(|| workspace_root(&path));
-                    build_settings::for_file(&path, root, detected.is_some())
-                })
-                .await
+            executor.spawn(async move { settings(&path) }).await
         };
         let root = settings.root.clone();
         let root_uri = file_uri(&root)?;
@@ -128,7 +130,7 @@ impl Session {
                 document: RefCell::new((1, source)),
                 capabilities,
                 diagnostics: RefCell::default(),
-                build_description: settings.description,
+                settings,
             }),
             events,
         ))

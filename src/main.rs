@@ -354,7 +354,7 @@ impl Workspace {
                         }
                         editor.refresh(cx);
                     });
-                    this.lsp_status = match &session.build_description {
+                    this.lsp_status = match &session.settings.description {
                         Some(target) => format!("SourceKit-LSP · {target}"),
                         None => "SourceKit-LSP".into(),
                     };
@@ -459,6 +459,27 @@ impl Workspace {
                     Err(error) => error.to_string(),
                 };
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Restarts SourceKit-LSP when the target's files or flags changed on
+    /// disk, for example after a Swift file was added to the project.
+    pub(crate) fn refresh_build_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.lsp.clone() else {
+            return;
+        };
+        let path = self.path.clone();
+        let current = cx.background_spawn(async move { swift_lsp::settings(&path) });
+        cx.spawn(async move |this, cx| {
+            if current.await == session.settings {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                if this.lsp.as_ref().is_some_and(|lsp| Rc::ptr_eq(lsp, &session)) {
+                    this.start_lsp(cx);
+                }
             });
         })
         .detach();
