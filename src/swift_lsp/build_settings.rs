@@ -52,7 +52,18 @@ pub fn for_file(file: &Path, default_root: PathBuf, has_build_system: bool) -> S
             .unwrap_or(default_root),
         _ => default_root,
     };
-    let Some(compile) = sdk_path(target.platform).map(|sdk| arguments(file, &target, &sdk)) else {
+    // Packages and dependency targets are importable once a preview or
+    // `prepare_dependencies` has built them; this only looks.
+    let imports = crate::preview::dependency_imports(file, false)
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|flag| flag.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    let Some(compile) =
+        sdk_path(target.platform).map(|sdk| arguments(file, &target, &sdk, &imports))
+    else {
         return plain;
     };
     match write_database(&root, &target.name, &compile) {
@@ -78,8 +89,20 @@ fn has_xcodeproj(dir: &Path) -> bool {
     })
 }
 
-/// The compiler arguments shared by every file of the target.
-pub fn arguments(file: &Path, target: &Target, sdk: &str) -> Vec<String> {
+/// Builds the Swift packages and dependency targets of `file`'s target for
+/// SourceKit-LSP, unless they are built already. Returns whether the target
+/// has any; a running session may then be out of date. Slow the first time;
+/// call it off the main thread.
+pub fn prepare_dependencies(file: &Path) -> std::io::Result<bool> {
+    if !crate::preview::has_dependencies(file) {
+        return Ok(false);
+    }
+    crate::preview::dependency_imports(file, true).map(|_| true)
+}
+
+/// The compiler arguments shared by every file of the target. `imports` are
+/// the search paths of its packages and dependency targets, when built.
+pub fn arguments(file: &Path, target: &Target, sdk: &str, imports: &[String]) -> Vec<String> {
     let module = target
         .name
         .chars()
@@ -89,7 +112,13 @@ pub fn arguments(file: &Path, target: &Target, sdk: &str) -> Vec<String> {
         Platform::Ios => format!(
             "{}-apple-ios{}-simulator",
             std::env::consts::ARCH,
-            target.deployment.as_deref().unwrap_or("17.0")
+            // Dependencies are built for this version; importing them from
+            // an older one is an error.
+            if target.packages.is_some() || !target.modules.is_empty() {
+                crate::preview::dependency_deployment(target)
+            } else {
+                target.deployment.clone().unwrap_or_else(|| "17.0".into())
+            }
         ),
         Platform::Mac => format!(
             "{}-apple-macos{}",
@@ -118,6 +147,7 @@ pub fn arguments(file: &Path, target: &Target, sdk: &str) -> Vec<String> {
         arguments.push("-parse-as-library".into());
     }
     arguments.extend(target.swift_flags.iter().cloned());
+    arguments.extend(imports.iter().cloned());
     arguments.extend(sources.iter().map(|path| path.to_string_lossy().into_owned()));
     arguments
 }
@@ -231,7 +261,7 @@ mod tests {
         let file = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("examples/iOS/PocketTasks/PocketTasksApp.swift");
         let target = target::resolve(&file);
-        let arguments = arguments(&file, &target, "/SDK");
+        let arguments = arguments(&file, &target, "/SDK", &[]);
         assert!(arguments.windows(2).any(|pair| pair == ["-module-name", "PocketTasks"]));
         assert!(arguments.iter().any(|arg| arg.ends_with("-apple-ios17.0-simulator")));
         assert!(arguments.contains(&"-parse-as-library".to_owned()));

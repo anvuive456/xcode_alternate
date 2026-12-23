@@ -46,6 +46,13 @@ impl Workspace {
         let destination = self.destination.clone();
         let task = cx.background_spawn(async move {
             let mut build = preview::build(&request);
+            // Code that cannot build for Mac Catalyst moves to a simulator.
+            if request.destination == Destination::IosCanvas
+                && build.artifact.is_err()
+                && preview::needs_simulator(&build.output)
+            {
+                return (build, None, default_simulator());
+            }
             let mut launched = None;
             if let (Destination::Simulator { udid, .. }, Ok(artifact)) =
                 (&request.destination, &build.artifact)
@@ -70,10 +77,10 @@ impl Workspace {
                     }),
                 );
             }
-            (build, launched)
+            (build, launched, None)
         });
         cx.spawn(async move |this, cx| {
-            let (build, launched) = task.await;
+            let (build, launched, fallback) = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 if generation != this.preview_generation {
@@ -109,6 +116,26 @@ impl Workspace {
                 this.ios_frame_applied = true;
                 this.target = Some(build.target);
                 let mut output = build.output;
+                if let Some(device) = fallback {
+                    let note = format!(
+                        "This code does not build for the iOS canvas (Mac Catalyst), so the preview runs on {} instead. Choose iOS (Canvas) in the destination menu to try again.\n",
+                        device.name
+                    );
+                    output.push_str(&format!("\n{note}"));
+                    this.build_output = output.into();
+                    this.destination = Destination::Simulator {
+                        udid: device.udid,
+                        name: device.name,
+                    };
+                    this.fallback_note = Some(note);
+                    this.clear_host();
+                    this.attempted_preview = None;
+                    this.run(cx);
+                    return;
+                }
+                if let Some(note) = &this.fallback_note {
+                    output.insert_str(0, note);
+                }
                 this.build_failed = true;
                 match (build.artifact, launched) {
                     (Ok(_), Some(Ok(bridge))) => {
@@ -314,42 +341,22 @@ impl Workspace {
         cx.notify();
     }
 
-    /// iOS targets preview on a simulator by default, shown in the canvas,
-    /// so the controls look like iOS. Prefers a booted iPhone.
+    /// iOS targets preview in the iOS canvas by default, so the controls look
+    /// like iOS without booting a simulator.
     pub(crate) fn choose_default_destination(&mut self, cx: &mut Context<Self>) {
         if !self.can_preview() {
             return;
         }
         let path = self.path.clone();
-        let task = cx.background_spawn(async move {
-            let target = preview::target::resolve(&path);
-            if target.platform != preview::target::Platform::Ios {
-                return (target, None);
-            }
-            let mut devices = simulator::devices();
-            if devices.is_empty() {
-                devices = simulator::refresh().unwrap_or_default();
-            }
-            let device = devices
-                .iter()
-                .find(|d| d.booted && d.name.contains("iPhone"))
-                .or_else(|| devices.iter().find(|d| d.name.contains("iPhone")))
-                .or(devices.first())
-                .cloned();
-            (target, device)
-        });
+        let task = cx.background_spawn(async move { preview::target::resolve(&path) });
         self.default_destination = cx.spawn(async move |this, cx| {
-            let (target, device) = task.await;
+            let target = task.await;
             let _ = this.update(cx, |this, cx| {
+                let ios = target.platform == preview::target::Platform::Ios;
                 this.target.get_or_insert(target);
-                if let Some(device) = device
-                    && !this.destination_chosen
-                    && this.destination == Destination::MacIsolated
+                if ios && !this.destination_chosen && this.destination == Destination::MacIsolated
                 {
-                    this.destination = Destination::Simulator {
-                        udid: device.udid,
-                        name: device.name,
-                    };
+                    this.destination = Destination::IosCanvas;
                     cx.notify();
                 }
             });
@@ -362,6 +369,7 @@ impl Workspace {
             return;
         }
         self.destination = destination;
+        self.fallback_note = None;
         self.clear_host();
         self.simulator_status = None;
         self.crashed = None;
@@ -431,6 +439,21 @@ impl Workspace {
             None => path.parent() == self.path.parent(),
         }
     }
+}
+
+/// The simulator a preview moves to by itself: a booted iPhone if there is
+/// one, else any iPhone, else the first device.
+fn default_simulator() -> Option<simulator::Device> {
+    let mut devices = simulator::devices();
+    if devices.is_empty() {
+        devices = simulator::refresh().unwrap_or_default();
+    }
+    devices
+        .iter()
+        .find(|d| d.booted && d.name.contains("iPhone"))
+        .or_else(|| devices.iter().find(|d| d.name.contains("iPhone")))
+        .or(devices.first())
+        .cloned()
 }
 
 /// Reloads simulator devices in the background, then calls `done`.

@@ -15,6 +15,7 @@ mod preview;
 use navigator::Project;
 mod swift_commands;
 mod swift_lsp;
+mod update;
 mod swift_wrap;
 mod welcome;
 mod xcode_setup;
@@ -73,6 +74,8 @@ struct Workspace {
     host_events: Task<()>,
     /// Status of the preview on iOS Simulator, when that is the destination.
     simulator_status: Option<String>,
+    /// Why the preview left the iOS canvas for a simulator, shown with each build.
+    fallback_note: Option<String>,
     content_size: &'static str,
     selecting: bool,
     crashed: Option<String>,
@@ -177,6 +180,7 @@ impl Workspace {
             target: None,
             host_events: Task::ready(()),
             simulator_status: None,
+            fallback_note: None,
             content_size: "large",
             selecting: false,
             crashed: None,
@@ -359,6 +363,7 @@ impl Workspace {
                         None => "SourceKit-LSP".into(),
                     };
                     this.lsp = Some(session.clone());
+                    this.prepare_lsp_dependencies(cx);
                     this.refresh_diagnostics(cx);
                     cx.notify();
                 })
@@ -459,6 +464,29 @@ impl Workspace {
                     Err(error) => error.to_string(),
                 };
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Builds the target's Swift packages and dependency targets in the
+    /// background, then restarts SourceKit-LSP so it can import them.
+    fn prepare_lsp_dependencies(&mut self, cx: &mut Context<Self>) {
+        let path = self.path.clone();
+        let prepared = cx.background_spawn(async move {
+            swift_lsp::build_settings::prepare_dependencies(&path)
+        });
+        cx.spawn(async move |this, cx| {
+            let prepared = prepared.await;
+            let _ = this.update(cx, |this, cx| match prepared {
+                // A no-op when the session already started with them.
+                Ok(true) => this.refresh_build_settings(cx),
+                Ok(false) => {}
+                Err(_) => {
+                    this.lsp_status
+                        .push_str(" · dependencies did not build, run the preview for details");
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -640,6 +668,7 @@ fn main() -> std::io::Result<()> {
             ]);
             navigator::bind_keys(cx);
             preview_session::refresh_devices(cx, |_| {});
+            update::init(cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit()

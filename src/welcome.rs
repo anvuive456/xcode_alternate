@@ -477,7 +477,8 @@ impl Render for Home {
                 TitleBar::new()
                     .bg(rgb(0x25262c))
                     .border_color(rgb(EDGE))
-                    .child(div().text_color(rgb(MUTED)).child("Welcome")),
+                    .child(div().flex_1().text_color(rgb(MUTED)).child("Welcome"))
+                    .children(crate::update::button(cx)),
             )
             .children(banner)
             .child(self.welcome(cx))
